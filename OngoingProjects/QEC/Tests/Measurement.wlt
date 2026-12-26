@@ -32,7 +32,7 @@ Get[FileNameJoin[{
 
 QECClearCache[];
 
-(* The row functions and helpers that the public QECPauli and QECCode["CSS", ...]
+(* The row functions and helpers that Pauli strings and QECCode["CSS"[...]]
    stand on, in PackageScope since step 5 of the API redesign. *)
 qecPauliVector = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliVector"];
 
@@ -49,11 +49,11 @@ five  = QECCode["5QubitCode"];
 steane = QECCode["SteaneCode"];
 
 (* The five-qubit logical Z, weight five, three repetitions. *)
-mz = QECPauliMeasurement[five, "ZZZZZ"];
+mz = QECCircuit[five, "PauliMeasurement"["ZZZZZ"]];
 
 (* One repetition of the first generator, to compare against the bare-ancilla
    circuit that measures exactly the same operator. *)
-mg = QECPauliMeasurement[five, "XZZXI", 1];
+mg = QECCircuit[five, "PauliMeasurement"["XZZXI", 1]];
 
 qecParities[m_, faults_] := Mod[
     Total /@ Partition[qecFrame[m["Instructions"], m["Qubits"], faults]["Record"], m["Weight"]],
@@ -82,8 +82,8 @@ VerificationTest[
 ]
 
 VerificationTest[
-    {QECPauliMeasurement[five, "ZZZZZ"]["Repetitions"],
-     QECPauliMeasurement[QECCode["BitFlipCode"], "ZZI"]["Repetitions"]},
+    {QECCircuit[five, "PauliMeasurement"["ZZZZZ"]]["Repetitions"],
+     QECCircuit[QECCode["BitFlipCode"], "PauliMeasurement"["ZZI"]]["Repetitions"]},
     {3, 1},
     TestID -> "QEC-Measure-repetitions-follow-the-code-distance"
 ]
@@ -116,7 +116,7 @@ VerificationTest[
    one data qubit. *)
 VerificationTest[
     {mz["TransversalQ"], mg["TransversalQ"],
-     QECPauliMeasurement[steane, First[steane["LogicalZ"]]]["TransversalQ"]},
+     QECCircuit[steane, "PauliMeasurement"[First[steane["LogicalZ"]]]]["TransversalQ"]},
     {True, True, True},
     TestID -> "QEC-Measure-is-transversal"
 ]
@@ -130,7 +130,7 @@ VerificationTest[
    fault the gadget admits leaves at most one data error. *)
 VerificationTest[
     {mz["DataWeights"], mg["DataWeights"],
-     QECPauliMeasurement[steane, First[steane["LogicalZ"]]]["DataWeights"]},
+     QECCircuit[steane, "PauliMeasurement"[First[steane["LogicalZ"]]]]["DataWeights"]},
     {{0, 1}, {0, 1}, {0, 1}},
     TestID -> "QEC-Measure-one-fault-one-data-error"
 ]
@@ -202,7 +202,7 @@ VerificationTest[
 (* A fault inside one repetition corrupts that repetition and no other, which is
    the whole point of a fresh cat each time -- so the majority survives it. *)
 VerificationTest[
-    With[{i = FirstPosition[mz["Instructions"], {"M", 6}][[1]]},
+    With[{i = FirstPosition[mz["Instructions"], "Measurement" -> 6][[1]]},
         {qecParities[mz, {{i - 1, 6, {1, 0}}}],
          qecOutcome[qecFrame[mz["Instructions"], mz["Qubits"], {{i - 1, 6, {1, 0}}}]["Record"], 5, 3]}
     ],
@@ -246,66 +246,66 @@ VerificationTest[
    Refusals
    ============================================================================ *)
 
-(* The input guard is QECPauliQ -- the message-free question the Pauli layer exists to
+(* The input guard is pauliQ -- the message-free question the Pauli layer exists to
    answer -- rather than a silenced parse.  Three different things are refused by the same
    message: something that is not a Pauli at all, a Pauli on the wrong number of qubits,
    and a Pauli carrying a phase, whose Hermitian representative is what would be measured. *)
 VerificationTest[
-    QECPauliMeasurement[five, "XYZW"],
-    $Failed,
-    {QECPauliMeasurement::pauli},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["XYZW"]]],
+    True,
+    {QECCircuit::pauli},
     TestID -> "QEC-Measure-refuses-what-is-not-a-Pauli"
 ]
 
 VerificationTest[
-    QECPauliMeasurement[five, "XZZX"],
-    $Failed,
-    {QECPauliMeasurement::pauli},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["XZZX"]]],
+    True,
+    {QECCircuit::pauli},
     TestID -> "QEC-Measure-refuses-a-Pauli-of-the-wrong-size"
 ]
 
 VerificationTest[
-    QECPauliMeasurement[five, "-XZZXI"],
-    $Failed,
-    {QECPauliMeasurement::pauli},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["-XZZXI"]]],
+    True,
+    {QECCircuit::pauli},
     TestID -> "QEC-Measure-refuses-a-Pauli-carrying-a-phase"
 ]
 
 VerificationTest[
-    QECPauliMeasurement[five, "IIIII"],
-    $Failed,
-    {QECPauliMeasurement::identity},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["IIIII"]]],
+    True,
+    {QECCircuit::identity},
     TestID -> "QEC-Measure-the-identity-has-no-eigenvalue"
 ]
 
 VerificationTest[
-    QECPauliMeasurement[five, "ZZZZZ", 0],
-    $Failed,
-    {QECPauliMeasurement::reps},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["ZZZZZ", 0]]],
+    True,
+    {QECCircuit::repetitions},
     TestID -> "QEC-Measure-repetitions-must-be-positive"
 ]
 
 (* Steane EC exists now (ErrorCorrection.wl), but it is CSS-only, and the 5-qubit
    code is not CSS -- so the refusal here is the CSS one, not "not built yet". *)
 VerificationTest[
-    QECPauliMeasurement[five, "ZZZZZ", "ErrorCorrection" -> "Steane"],
-    $Failed,
-    {QECPauliMeasurement::eccss},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["ZZZZZ"], "ErrorCorrection" -> "Steane"]],
+    True,
+    {QECCircuit::correctioncss},
     TestID -> "QEC-Measure-Steane-error-correction-needs-a-CSS-code"
 ]
 
 (* And a gadget that is not built at all is refused by name.  Shor EC is the one
    with no CSS restriction, which is exactly why its absence is worth a message. *)
 VerificationTest[
-    QECPauliMeasurement[five, "ZZZZZ", "ErrorCorrection" -> "Shor"],
-    $Failed,
-    {QECPauliMeasurement::ec},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["ZZZZZ"], "ErrorCorrection" -> "Shor"]],
+    True,
+    {QECCircuit::correction},
     TestID -> "QEC-Measure-an-unbuilt-error-correction-gadget-is-refused"
 ]
 
 VerificationTest[
-    QECPauliMeasurement[five, "ZZZZZ"]["Nonsense"],
-    Missing["NotFound", "Nonsense"],
-    {QECPauliMeasurement::noprop},
+    MatchQ[QECCircuit[five, "PauliMeasurement"["ZZZZZ"]]["Nonsense"], _[_]["Nonsense"]],
+    True,
+    {QECCircuit::undefprop},
     TestID -> "QEC-Measure-unknown-property-is-refused"
 ]

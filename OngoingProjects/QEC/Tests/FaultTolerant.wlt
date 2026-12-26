@@ -34,7 +34,7 @@ Get[FileNameJoin[{
 
 QECClearCache[];
 
-(* The row functions and helpers that the public QECPauli and QECCode["CSS", ...]
+(* The row functions and helpers that Pauli strings and QECCode["CSS"[...]]
    stand on, in PackageScope since step 5 of the API redesign. *)
 qecPauliVector = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliVector"];
 qecPauliString = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliString"];
@@ -54,12 +54,12 @@ qecTwoQubitOps  = Symbol[qecScope <> "$circuitTwoQubitOps"];
 
 steane = QECCode["SteaneCode"];
 five = QECCode["5QubitCode"];
-four = QECCode["DistanceTwo", 4];
+four = QECCode["DistanceTwo"[4]];
 
 steaneData = qecCodeData[steane];
 
 (* R, H, CNOT, M -- one of each kind of location, and one block left idling. *)
-ft = QECFaultTolerantCircuit[{{"R", 1}, {"R", 2}, {"H", 1}, {"CNOT", 1, 2}, {"M", 1}, {"M", 2}}, steane];
+ft = QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "Reset" -> 2, "H" -> 1, "CNOT" -> {1, 2}, "Measurement" -> 1, "Measurement" -> 2}]];
 
 (* The instructions of the gadgets of a given kind, in order. *)
 qecGadgetInstructions[obj_, kinds_List] := obj["GadgetInstructions", kinds]
@@ -68,9 +68,10 @@ qecGadgetInstructions[obj_, kinds_List] := obj["GadgetInstructions", kinds]
 qecFinalState[instr_, nq_] :=
     qecApplyGates[PauliStabilizer[nq], qecEngineGates[instr]]
 
-reg = QECRegister[steane, 2];
-xbar = qecPauliString /@ reg["LogicalVectors"]["X"];
-zbar = qecPauliString /@ reg["LogicalVectors"]["Z"];
+(* the logical operators of two blocks, on the qubits of both *)
+logicals = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`blockLogicals"][First[steane], 2];
+xbar = qecPauliString /@ logicals["X"];
+zbar = qecPauliString /@ logicals["Z"];
 
 (* Ybar = i Xbar Zbar, Hermitian, on the first block of a 14-qubit register. *)
 ybar = qecPauliString @ MapAt[Mod[# + 1, 4] &, qecPauliProduct[xbar[[1]], zbar[[1]]], -1];
@@ -112,7 +113,7 @@ VerificationTest[
 
 (* The smallest FT(C) there is: one preparation, one error correction. *)
 VerificationTest[
-    With[{one = QECFaultTolerantCircuit[{{"R", 1}}, steane]},
+    With[{one = QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1}]]},
         {one["GadgetCounts"], one["Qubits"], one["CircuitLocations"]}
     ],
     {<|"Preparation" -> 1, "ErrorCorrection" -> 1|>, 14, 1},
@@ -123,7 +124,7 @@ VerificationTest[
    vocabulary every other circuit in the layer does. *)
 VerificationTest[
     Complement[
-        Union[First /@ ft["Instructions"]],
+        Union[First /@ First[ft]["Instructions"]],
         Join[qecOneQubitOps, qecTwoQubitOps, {"R", "M"}]
     ],
     {},
@@ -152,7 +153,7 @@ VerificationTest[
 VerificationTest[
     Module[{gates, named},
         gates = qecGadgetInstructions[
-            QECFaultTolerantCircuit[{{"R", 1}, {"H", 1}, {"S", 1}}, steane],
+            QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "H" -> 1, "S" -> 1}]],
             {"Preparation", "Gate"}];
         named = Join[Drop[gates, -7], Table[{"S", q}, {q, 7}]];
         {qecFinalState[gates, 14]["Expectation", ybar],
@@ -168,7 +169,7 @@ VerificationTest[
     Module[{state, prod},
         state = qecFinalState[
             qecGadgetInstructions[
-                QECFaultTolerantCircuit[{{"R", 1}, {"R", 2}, {"H", 1}, {"CNOT", 1, 2}}, steane],
+                QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "Reset" -> 2, "H" -> 1, "CNOT" -> {1, 2}}]],
                 {"Preparation", "Gate"}],
             28];
         prod[s1_, s2_] := qecPauliString[
@@ -198,8 +199,8 @@ VerificationTest[
 VerificationTest[
     {Length[ft["GadgetInstructions", "Gate"]],
      Union[First /@ ft["GadgetInstructions", "Gate"]],
-     Union[First /@ QECFaultTolerantCircuit[{{"R", 1}, {"S", 1}}, steane]["GadgetInstructions", "Gate"]]},
-    {14, {"CNOT", "H"}, {"Sdg"}},
+     Union[First /@ QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "S" -> 1}]]["GadgetInstructions", "Gate"]]},
+    {14, {"CNOT", "H"}, {SuperDagger["S"]}},
     TestID -> "QEC-FT-the-gadgets-can-be-taken-apart-again"
 ]
 
@@ -213,15 +214,15 @@ VerificationTest[
    among the error correction gadget's, so a decoder needs to be told where. *)
 VerificationTest[
     {qecReadout[steaneData], ft["Readouts"], ft["Measurements"]},
-    {{2, 4, 6}, <|1 -> {86, 88, 90}, 2 -> {93, 95, 97}|>, 98},
+    {{2, 4, 6}, {1 -> {86, 88, 90}, 2 -> {93, 95, 97}}, 98},
     TestID -> "QEC-FT-the-logical-bit-is-a-parity-of-named-outcomes"
 ]
 
 (* Those positions really are the measurement gadget's own, not an error
    correction gadget's: they point at data qubits of block 1 and block 2. *)
 VerificationTest[
-    With[{ms = Cases[ft["Instructions"], {"M", q_} :> q]},
-        {ms[[ft["Readouts"][1]]], ms[[ft["Readouts"][2]]]}
+    With[{ms = Cases[ft["Instructions"], ("Measurement" -> q_) :> q]},
+        ms[[#]] & /@ Values[ft["Readouts"]]
     ],
     {{2, 4, 6}, {9, 11, 13}},
     TestID -> "QEC-FT-the-readout-positions-point-at-the-data-block"
@@ -253,7 +254,7 @@ VerificationTest[
    qubit: 7 data and 7 ancilla, and the ancilla is per block so that the
    corrections of one layer can run in parallel. *)
 VerificationTest[
-    With[{three = QECFaultTolerantCircuit[{{"R", 1}, {"R", 2}, {"R", 3}}, steane]},
+    With[{three = QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "Reset" -> 2, "Reset" -> 3}]]},
         {three["Qubits"], three["QubitOverhead"]}
     ],
     {42, 14},
@@ -276,40 +277,60 @@ VerificationTest[
 (* Outside the Clifford group there is no transversal gadget, and chapter 13 is
    where that is fixed -- so it is refused rather than approximated. *)
 VerificationTest[
-    QECFaultTolerantCircuit[{{"R", 1}, {"T", 1}}, steane],
-    $Failed,
-    {QECFaultTolerantCircuit::gate},
+    FailureQ[QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "T" -> 1}]]],
+    True,
+    {QECCircuit::ftgate},
     TestID -> "QEC-FT-refuses-a-gate-with-no-gadget"
 ]
 
 (* Steane EC is CSS-only, so the protocol is. *)
 VerificationTest[
-    QECFaultTolerantCircuit[{{"R", 1}}, five],
-    $Failed,
-    {QECFaultTolerantCircuit::css},
+    FailureQ[QECCircuit[five, "FaultTolerant"[{"Reset" -> 1}]]],
+    True,
+    {QECCircuit::ftcss},
     TestID -> "QEC-FT-needs-a-CSS-code"
 ]
 
 (* One logical qubit per block, which is Def 10.4's own simplification and what
    makes "the gadget for logical g" a well-posed question. *)
 VerificationTest[
-    QECFaultTolerantCircuit[{{"R", 1}}, four],
-    $Failed,
-    {QECFaultTolerantCircuit::logical},
+    FailureQ[QECCircuit[four, "FaultTolerant"[{"Reset" -> 1}]]],
+    True,
+    {QECCircuit::ftlogical},
     TestID -> "QEC-FT-needs-one-logical-qubit-per-block"
 ]
 
 VerificationTest[
-    {QECFaultTolerantCircuit[{{"H", 1}}, steane],
-     QECFaultTolerantCircuit[{{"R", 1}, {"M", 1}, {"H", 1}}, steane]},
-    {$Failed, $Failed},
-    {QECFaultTolerantCircuit::unprepared, QECFaultTolerantCircuit::measured},
+    FailureQ /@ {QECCircuit[steane, "FaultTolerant"[{"H" -> 1}]],
+     QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "Measurement" -> 1, "H" -> 1}]]},
+    {True, True},
+    {QECCircuit::unprepared, QECCircuit::measured},
     TestID -> "QEC-FT-a-block-has-to-be-live-to-be-used"
 ]
 
 VerificationTest[
-    ft["Nonsense"],
-    Missing["NotFound", "Nonsense"],
-    {QECFaultTolerantCircuit::noprop},
+    MatchQ[ft["Nonsense"], _[_]["Nonsense"]],
+    True,
+    {QECCircuit::undefprop},
     TestID -> "QEC-FT-unknown-property-is-refused"
+]
+
+
+(* ============================================================================
+   Gates spelled as for QuantumCircuitOperator
+   ============================================================================ *)
+
+VerificationTest[
+    QECCircuit[steane, "FaultTolerant"[{{"R", 1}, {"M", 1}}]][[1]],
+    "InvalidArguments",
+    {QECCircuit::oldform},
+    TestID -> "QEC-FT-old-tuple-form-refused"
+]
+
+VerificationTest[
+    With[{ft = QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "H" -> 1, "Measurement" -> 1}]]},
+        {ft["Circuit"], MatchQ[ft["Instructions"], {(_String -> (_Integer | {__Integer}))..}]}
+    ],
+    {{"Reset" -> 1, "H" -> 1, "Measurement" -> 1}, True},
+    TestID -> "QEC-FT-instructions-are-gate-rules"
 ]

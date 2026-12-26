@@ -105,13 +105,35 @@ rawElement[a_Association, wi_, wj_, expr_] :=
 bosonicNorm[a_Association, i_Integer] := bosonicNorm[a, i] =
     Sqrt[FullSimplify[rawElement[a, a["Codewords"][[i]], a["Codewords"][[i]], 1], a["Assumptions"]]]
 
+(* The normalized element is cached as computed, with no Chop: a small nonzero entry
+   is a violation of the exact condition, and only the decision below may judge it. *)
 bosonicElement[a_Association, i_Integer, j_Integer, expr_] := bosonicElement[a, i, j, expr] =
     With[{ws = a["Codewords"]},
-        Chop @ FullSimplify[
+        FullSimplify[
             rawElement[a, ws[[i]], ws[[j]], expr]/(bosonicNorm[a, i] bosonicNorm[a, j]),
             a["Assumptions"]]
     ]
 
+
+(* The rounding error a normalized element can carry at decimal amplitudes.  The element and the
+   two squared norms are sums whose terms can cancel, so each is known only to a few units
+   in the last place of the sum of the sizes of its terms; for a small cat amplitude that
+   sum is of order one while the norm itself is tiny. *)
+sumRounding[a_Association, wi_, wj_, expr_] := 10.^(2 - Precision[a["Codewords"]] /. MachinePrecision -> $MachinePrecision) Total[
+    Outer[Abs[N[componentElement[a, #1, #2, expr]]] &, wordComponents[a, wi], wordComponents[a, wj], 1], 2]
+
+elementRounding[a_Association, i_Integer, j_Integer, expr_] := With[
+    {ws = a["Codewords"], value = Abs[N[bosonicElement[a, i, j, expr]]], norms = Abs[N[bosonicNorm[a, #]^2]] & /@ {i, j}},
+    sumRounding[a, ws[[i]], ws[[j]], expr] / Sqrt[Times @@ norms] +
+        value Total[(sumRounding[a, ws[[#]], ws[[#]], 1] & /@ {i, j}) / norms]
+]
+
+(* Whether decimal amplitudes leave the squared norm of codeword i larger than its rounding. *)
+normResolvedQ[a_Association, i_Integer] := With[{w = a["Codewords"][[i]]},
+    Abs[N[rawElement[a, w, w, 1]]] > 2 sumRounding[a, w, w, 1]]
+
+machineWordsQ[a_Association] := Precision[a["Codewords"]] === MachinePrecision && decimalWordsQ[a]
+decimalWordsQ[a_Association] := Precision[a["Codewords"]] =!= Infinity && VectorQ[N[Flatten[wordComponents[a, #] & /@ a["Codewords"]]], NumericQ]
 
 bosonicErrorSet[a_, "Loss"[l_Integer ? NonNegative]] := NestList[ncTimes[#, annihilator[a]] &, 1, l]
 
@@ -172,11 +194,52 @@ bosonicResidual[a_Association, channel_] :=
                 klBlocks[a, es], {2}], 1]]
     ]
 
+QECBosonicCode::norm = "At this amplitude the norm of a codeword is smaller than the rounding of the decimal numbers it is computed from, so nothing can be decided. Give exact amplitudes.";
+
+bosonicCorrectableQ[a_Association ? decimalWordsQ, _] /; ! AllTrue[{1, 2}, normResolvedQ[a, #] &] := (
+    Message[QECBosonicCode::norm];
+    Missing["Undecided", <|"Reason" -> "UnresolvedNorm", "Precision" -> Precision[a["Codewords"]]|>]
+)
+
 bosonicCorrectableQ[a_Association, channel_] :=
-    Replace[bosonicBlocks[a, channel], blocks_List :>
-        AllTrue[Flatten @ Map[# - IdentityMatrix[2] Tr[#]/2 &, blocks, {2}],
-            PossibleZeroQ[Simplify[#, a["Assumptions"]]] &]
+    Replace[bosonicErrorSet[a, channel], es_List :> With[{blocks = klBlocks[a, es]},
+        klDecision[a, Flatten @ Map[# - IdentityMatrix[2] Tr[#]/2 &, blocks, {2}],
+            If[ machineWordsQ[a] && VectorQ[Flatten[N[blocks]], NumericQ],
+                Flatten @ Table[residualRounding[Table[elementRounding[a, i, j, ncTimes[ncDagger[a, p], q]], {i, 2}, {j, 2}]], {p, es}, {q, es}],
+                0]
+        ]
+    ]]
+
+QECBosonicCode::inexact = "The Knill-Laflamme residual has largest entry `1`, within the rounding `2` that amplitudes of `3` digits leave, so exact correctability cannot be decided from inexact input. Give exact amplitudes.";
+
+(* Exact (or symbolic) residuals are decided exactly: any entry that is not zero
+   violates the condition, however small.  Inexact numeric residuals are decided only
+   when some entry is clearly nonzero, larger than its own rounding error: for an
+   arbitrary-precision entry the error its accuracy carries, for machine numbers the
+   rounding of the sums it was computed from (elementRounding).  A residual within that
+   rounding error could be zero or not, and is reported as undecided with its size
+   and the tolerance, never as True. *)
+(* what the rounding of a 2 x 2 block leaves in the block minus half its trace *)
+residualRounding[{{r11_, r12_}, {r21_, r22_}}] := {{r11 + r22, r12}, {r21, r11 + r22}}
+
+klDecision[a_Association, residual_List, _] /;
+        Precision[residual] === Infinity || ! VectorQ[N[residual], NumericQ] :=
+    AllTrue[residual, PossibleZeroQ[Simplify[#, a["Assumptions"]]] &]
+
+klDecision[a_Association, residual_List, roundings_] := With[
+    {tols = MapThread[entryTolerance, {residual, If[ListQ[roundings], roundings, 0 residual]}]},
+    {size = Max[Abs[N[residual]]], prec = Precision[a["Codewords"]]},
+    If[ Or @@ MapThread[Abs[N[#1]] > #2 &, {residual, tols}],
+        False,
+        Message[QECBosonicCode::inexact, size, Max[tols], Round[N[prec]]];
+        Missing["Undecided", <|"ResidualNorm" -> size, "Tolerance" -> Max[tols], "Precision" -> prec|>]
     ]
+]
+
+(* the rounding error an entry can carry: none for an exact one *)
+entryTolerance[x_ ? ExactNumberQ, _] := 0
+entryTolerance[_ ? (Precision[#] === MachinePrecision &), rounding_] := rounding
+entryTolerance[x_, _] := 10.^-Accuracy[x]
 
 QECBosonicCode::ordcap = "The conditions hold through order `1`, the largest order checked.";
 
@@ -187,9 +250,15 @@ scanOrder[a_Association, family_, test_] :=
     With[{max = If[a["Basis"] === "Fock",
             bosonicFockSpaceSize[a],
             Ceiling[Length[DeleteDuplicates[Catenate[a["Codewords"]][[All, 2]]]]/2]]},
-        With[{k = LengthWhile[Range[0, max], test[family[#]] &] - 1},
-            If[k === max, Message[QECBosonicCode::ordcap, max]];
-            k
+        Module[{last, k},
+            k = LengthWhile[Range[0, max], (last = test[family[#]]) === True &] - 1;
+            Which[
+                k === max, Message[QECBosonicCode::ordcap, max]; k,
+                (* the scan stopped on an order it could not decide, not one that failed *)
+                MatchQ[last, Missing["Undecided", _]],
+                    Missing["Undecided", Join[<|"CertifiedOrder" -> k, "UndecidedOrder" -> k + 1|>, last[[2]]]],
+                True, k
+            ]
         ]
     ]
 
@@ -217,7 +286,10 @@ limitWords[ws_, var_] :=
         ]
     ]
 
-monomialValue[rules_, b_, bc_] := Total[#2 bc^#1[[1]] b^#1[[2]] & @@@ rules]
+(* The power of an operator that is not there is one, at the vacuum too, where b is 0. *)
+monomialValue[rules_, b_, bc_] := Total[#2 amplitudePower[bc, #1[[1]]] amplitudePower[b, #1[[2]]] & @@@ rules]
+amplitudePower[_, 0] := 1
+amplitudePower[b_, k_] := b^k
 
 limitElement[a_Association, wi_Association, wj_Association, expr_, var_] :=
     With[{rules = CoefficientRules[normalPolynomial[a, expr], {creator[a], annihilator[a]}]},

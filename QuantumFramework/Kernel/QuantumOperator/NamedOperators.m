@@ -6,6 +6,7 @@ PackageScope["$QuantumOperatorNames"]
 PackageScope["pauliZGate"]
 PackageScope["controlledZGate"]
 PackageScope["FromOperatorShorthand"]
+PackageScope["jumpOperator"]
 
 
 
@@ -223,15 +224,76 @@ QuantumOperator[("ZRotation" | "RZ")[angle_ : Pi / 2, dimension : _Integer ? Pos
     opts
 ]
 
-QuantumOperator["R"[angle_, args__], opts___] := Enclose @ Block[{ops = ConfirmBy[QuantumOperator[#], QuantumOperatorQ] & /@ {args}, op, orders},
-    op = QuantumCircuitOperator[ops]["QuantumOperator", Method -> "Schrodinger"]["Sort"];
-    orders = #["FullInputOrder"] & /@ ops;
-    FullSimplify @ QuantumOperator[
-        Exp[- I angle / 2 op],
+(* exp(-i angle/2 G) for the product G of the operators args, the operators composed in the
+   order given as a circuit of them would apply them.
+
+   An operator given by a name or a matrix acts on the wires after those of the operators
+   before it, so "R"[angle, "X", "Y"] is the rotation by X on wire 1 and Y on wire 2, as
+   "R"[angle, "XY"]; one given with its wires ("YY" -> {2, 3}), a controlled one naming its
+   wires ("C"["Z", {1}, {2}]), or one given as an operator keeps its wires. Hermitian operators
+   that share a wire and whose product is not Hermitian give no rotation. *)
+rotationGenerator[args_] := Enclose @ With[{
+    ops = rotationLayout[ConfirmBy[QuantumOperator[#], QuantumOperatorQ] & /@ args, args]
+},
+    With[{op = ConfirmBy[Fold[#2[#1] &, ops]["Sort"], QuantumOperatorQ]},
+        If[ Length[ops] > 1 && AllTrue[ops, TrueQ[#["HermitianQ"]] &] && ! TrueQ[op["HermitianQ"]],
+            Message[QuantumOperator::rgen, args];
+            Confirm[Failure["NonHermitianGenerator", <|"MessageTemplate" :> QuantumOperator::rgen, "MessageParameters" -> {args}|>]]
+        ];
+        op
+    ]
+]
+
+rotationWiresQ[_Rule | _QuantumOperator] := True
+rotationWiresQ[("C" | "Controlled" | "C0" | "Controlled0")[_Rule, ___] | ("C" | "Controlled" | "C0" | "Controlled0")[_, __]] := True
+rotationWiresQ[_] := False
+
+rotationLayout[ops_, args_] := First @ Fold[
+    Function[{acc, next}, With[{
+        op = If[ ! rotationWiresQ[next[[2]]] && acc[[2]] > 0,
+            QuantumOperator[next[[1]], {next[[1]]["OutputOrder"], next[[1]]["InputOrder"]} + acc[[2]]],
+            next[[1]]
+        ]
+    },
+        {Append[acc[[1]], op], Max[acc[[2]], op["OutputOrder"], op["InputOrder"]]}
+    ]],
+    {{}, 0},
+    Transpose[{ops, args}]
+]
+
+(* A generator whose square is the identity, as every Pauli string is, gives
+   cos(angle/2) - i sin(angle/2) G, as "RX" is built; a diagonal one gives the phases
+   e^(-i angle/2 g) on its diagonal, as "RZ" is built; any other gives the operator
+   exponential. All read the matrix G stores, as Exp does. *)
+rotationOperator[angle_, op_, opts___] /; op["VectorQ"] && op["ParameterArity"] == 0 && diagonalMatrixQ[op["Matrix"]] && MatrixQ[op["Matrix"], NumericQ] := QuantumOperator[
+    matrixOperator[op, DiagonalMatrix[Exp[- I angle / 2 Normal[Diagonal[op["Matrix"]]]], TargetStructure -> "Sparse"]],
+    opts,
+    "Label" -> Subscript["R", op["Label"]][angle]
+]
+
+rotationOperator[angle_, op_, opts___] /; op["VectorQ"] && op["ParameterArity"] == 0 && involutoryMatrixQ[op["Matrix"]] := With[{m = op["Matrix"]},
+    QuantumOperator[
+        matrixOperator[op, Cos[angle / 2] IdentityMatrix[Length[m], SparseArray] - I Sin[angle / 2] m],
         opts,
         "Label" -> Subscript["R", op["Label"]][angle]
     ]
 ]
+
+rotationOperator[angle_, op_, opts___] := FullSimplify @ QuantumOperator[
+    Exp[- I angle / 2 op],
+    opts,
+    "Label" -> Subscript["R", op["Label"]][angle]
+]
+
+(* m . m is the identity, entry by entry: an exact entry by PossibleZeroQ, exactly for algebraic
+   numbers, and an inexact one up to rounding, well below the default Chop tolerance *)
+involutoryMatrixQ[m_] := SquareMatrixQ[m] && MatrixQ[m, NumericQ] &&
+    AllTrue[Flatten[Normal[m . m - IdentityMatrix[Length[m], SparseArray]]], If[InexactNumberQ[#], Abs[#] < 10 ^ -12, PossibleZeroQ[#, Method -> "ExactAlgebraics"]] &]
+
+QuantumOperator["R"[angle_, args__], opts___] := Enclose[rotationOperator[angle, Confirm[rotationGenerator[{args}]], opts], rotationFailure]
+
+(* the generator's own Failure, which a failed Confirm wraps; any other Failure as it comes *)
+rotationFailure[failure_] := FirstCase[{failure}, f : Failure["NonHermitianGenerator", _] :> f, failure, Infinity]
 
 QuantumOperator[("U" | "U3")[theta_ : 0, phi_ : Pi, lambda_ : Pi], opts___] := QuantumOperator[
     QuantumOperator[
@@ -1033,14 +1095,32 @@ LindbladMixedOperator[l_QuantumOperator, ldg : _QuantumOperator | None : None] :
     ]
 ]
 
-QuantumOperator["Liouvillian"[H_, Ls : _ : {}, Gammas : _ : {}], opts___] := Enclose @ Block[{ls = ToList[Ls], gammas = ToList[Gammas], h = If[H === None, None, QuantumOperator[H]], basis},
+(* A jump operator is anything QuantumOperator builds a square operator on at least one qudit
+   from: an operator, a name such as "Z" or "J-", or a matrix. A single one may be given
+   without a list, and a matrix on its own is one jump operator, not a list of rows. *)
+jumpOperatorList[ls_ ? MatrixQ] := {ls}
+jumpOperatorList[ls_] := ToList[ls]
+
+jumpOperator[l_] := With[{op = QuantumOperator[l]},
+    If[ QuantumOperatorQ[op] && op["InputDimensions"] =!= {} && op["OutputDimensions"] === op["InputDimensions"],
+        op,
+        Message[QuantumOperator::jump, l];
+        Failure["InvalidJumpOperator", <|"MessageTemplate" :> QuantumOperator::jump, "MessageParameters" -> {l}|>]
+    ]
+]
+
+QuantumOperator["Liouvillian"[H_, Ls : _ : {}, Gammas : _ : {}], opts___] := Enclose @ Block[{ls, gammas = ToList[Gammas], h = If[H === None, None, QuantumOperator[H]], basis},
+    ls = Confirm[jumpOperator[#]] & /@ jumpOperatorList[Ls];
     If[ ! jumpRatesQ[ls, gammas],
         Message[QuantumOperator::rates, gammas, Length[ls]];
         Confirm[Failure["InvalidRates", <|"MessageTemplate" :> QuantumOperator::rates, "MessageParameters" -> {gammas, Length[ls]}|>]]
     ];
     (* a jump operator on some of the qudits acts as the identity on the rest *)
     {h, ls} = padJumpOperators[h, ls];
-	ConfirmAssert[SameQ @@ Join[If[h === None, {}, {h["OutputDimension"], h["InputDimension"]}], Through[ls["OutputDimension"]], Through[ls["InputDimension"]]], "Hamiltonian and Lindblad operators must have the same dimensions"];
+    If[ ! SameQ @@ Join[If[h === None, {}, {h["OutputDimension"], h["InputDimension"]}], Through[ls["OutputDimension"]], Through[ls["InputDimension"]]],
+        Message[QuantumOperator::jumpdims, If[h === None, None, h["Dimensions"]], Through[ls["Dimensions"]]];
+        Confirm[Failure["InvalidJumpDimensions", <|"MessageTemplate" :> QuantumOperator::jumpdims, "MessageParameters" -> {If[h === None, None, h["Dimensions"]], Through[ls["Dimensions"]]}|>]]
+    ];
     (* represent everything in one common basis (the Hamiltonian's output basis, or the computational
        basis when there is no Hamiltonian), so a named operator carrying its own basis (e.g. "J-")
        enters with its operator meaning rather than its raw matrix; QuantumEvolve's direct path

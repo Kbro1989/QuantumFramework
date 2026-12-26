@@ -2,14 +2,9 @@
 
 Package["Wolfram`QuantumFramework`QEC`"]
 
-PackageExport[QECTransversalGate]
-
 PackageScope[transversalMatrix]
 PackageScope[transversalAction]
 PackageScope[transversalConjugate]
-PackageScope[transversalPairConjugate]
-PackageScope[transversalPairCode]
-PackageScope[transversalPairLogicals]
 PackageScope[transversalStabilizerImages]
 PackageScope[transversalDecompose]
 PackageScope[transversalLogicalAction]
@@ -19,7 +14,8 @@ PackageScope[transversalGeneratorImages]
 PackageScope[transversalName]
 PackageScope[transversalValidQ]
 PackageScope[transversalCliffordWords]
-PackageScope[transversalData]
+PackageScope[transversalScan]
+PackageScope[buildTransversalGate]
 PackageScope[$transversalOneQubitGates]
 PackageScope[$transversalTwoQubitGates]
 
@@ -71,18 +67,17 @@ PackageScope[$transversalTwoQubitGates]
 (* neither H nor S nor the transversal CNOT preserves the stabilizer, but SH    *)
 (* does -- the cyclic Clifford X -> Y -> Z -> X -- so the code is not without   *)
 (* transversal gates, it has a different one.  Asking a code which Cliffords it *)
-(* admits (QECTransversalGate[code, All]) answers that in one call.             *)
+(* admits (code["TransversalGate", All]) answers that in one call.              *)
 (*                                                                              *)
 (* References: Got26 sec. 11.2 (transversal gates as stabilizer symmetries),    *)
 (* sec. 11.3 (the 7-qubit code, eq. 11.18-11.26), sec. 11.4 (transversal CNOT   *)
 (* and CSS codes), sec. 12.3.1 (Steane EC, the first consumer of the CNOT).     *)
 (* ============================================================================ *)
 
-QECTransversalGate::usage = "QECTransversalGate[code, gate] represents the gate applied qubit by qubit to a block of a code, where gate is \"H\", \"S\", \"Sdg\", \"V\", \"Vdg\", \"X\", \"Y\", \"Z\", \"I\", a list of those applied in order, or a two-block gate \"CNOT\", \"CZ\" or \"SWAP\".\ng[prop] gives a property; g[\"Properties\"] lists them.\nQECTransversalGate[code, All] gives the one-qubit Clifford gates that are transversal on the code, with the logical gate each one performs.";
-
-QECTransversalGate::gate = "`1` is not a transversal gate specification. Use one of `2`, a list of them, or one of the two-block gates `3`.";
-QECTransversalGate::noprop = "`1` is not a property of QECTransversalGate. Use g[\"Properties\"] for the list.";
-QECTransversalGate::phase = "The conjugate of a Pauli by `1` is not a Pauli times a fourth root of unity; the gate is not Clifford.";
+QECCircuit::transversal = "`1` is not a transversal gate specification. Use one of `2`, a list of them, or one of the two-block gates `3`.";
+QECCircuit::blockcount = "The number of blocks must be Automatic or an integer no smaller than `1`, the last block the gate acts on; got `2`.";
+QECCircuit::blocks = "The gate `1` acts on `2` different block(s), numbered from 1; got `3`.";
+QECCircuit::phase = "The conjugate of a Pauli by `1` is not a Pauli times a fourth root of unity; the gate is not Clifford.";
 
 
 $transversalOneQubitGates = {"I", "X", "Y", "Z", "H", "S", "Sdg", "V", "Vdg"};
@@ -95,14 +90,13 @@ $transversalTwoQubitGates = {"CNOT", "CZ", "SWAP"};
    so it sends Z to -Y; the two daggers are the engine's own "Dagger", which is also
    how the circuit bridge draws them (Gadget.wl).  The tests still compare the table
    against QuantumOperator[name], now as a check that the read did what it says. *)
-$transversalGateMatrix = Association @ Join[
-    Table[
-        g -> Normal[Wolfram`QuantumFramework`QuantumOperator[g]["MatrixRepresentation"]],
-        {g, {"I", "X", "Y", "Z", "H", "S", "V", "CNOT", "CZ", "SWAP"}}
+$transversalGateMatrix = Join[
+    AssociationMap[
+        Normal[Wolfram`QuantumFramework`QuantumOperator[#]["MatrixRepresentation"]] &,
+        {"I", "X", "Y", "Z", "H", "S", "V", "CNOT", "CZ", "SWAP"}
     ],
-    Table[
-        (g <> "dg") -> Normal[Wolfram`QuantumFramework`QuantumOperator[g]["Dagger"]["MatrixRepresentation"]],
-        {g, {"S", "V"}}
+    Association[
+        (# <> "dg") -> Normal[Wolfram`QuantumFramework`QuantumOperator[#]["Dagger"]["MatrixRepresentation"]] & /@ {"S", "V"}
     ]
 ];
 
@@ -116,137 +110,75 @@ transversalMatrix[gate_String] := Lookup[$transversalGateMatrix, gate, $Failed]
 (* A list is a sequence in TIME order, so the matrices multiply the other way. *)
 transversalMatrix[seq_List] := Fold[#2 . #1 &, IdentityMatrix[2], transversalMatrix /@ seq]
 
-transversalQubits[gate_String] := If[MemberQ[$transversalTwoQubitGates, gate], 2, 1]
+transversalQubits[gate_String] /; MemberQ[$transversalTwoQubitGates, gate] := 2
+transversalQubits[_String] := 1
 transversalQubits[_List] := 1
 
 
 (* ---- the action on the Pauli group, computed from the matrix ---- *)
 
-(* E(x, z) = i^(x z) X^x Z^z on each qubit, tensored: the same convention Pauli.wl
-   uses for a row, so a row and a matrix mean the same operator. *)
-transversalPauliMatrix[v_List] := With[{n = Length[v] / 2},
-    Fold[
-        KroneckerProduct,
-        Table[
-            I^(v[[q]] v[[n + q]]) *
-                MatrixPower[$transversalGateMatrix["X"], v[[q]]] .
-                MatrixPower[$transversalGateMatrix["Z"], v[[n + q]]],
-            {q, n}
-        ]
-    ]
-]
-
-(* Every symplectic pattern on nq qubits, in a fixed order. *)
-transversalPatterns[nq_Integer] := transversalPatterns[nq] = Table[
-    Join[t[[All, 1]], t[[All, 2]]],
-    {t, Tuples[Values[$pauliLetterXZ], nq]}
-]
+(* Every Pauli on nq qubits as a row without a sign, in a fixed order. *)
+transversalPatterns[nq_Integer] := qecMemoKey[transversalPatterns[nq]] =
+    Append[Flatten[Transpose[#]], 0] & /@ Tuples[Values[$pauliLetterXZ], nq]
 
 (* U E U^dagger = i^c E' for a Clifford U.  E' is found by the only nonzero trace
    overlap and c by the coefficient, which must be a fourth root of unity -- if it
    is not, the matrix was not Clifford and saying so beats returning nonsense. *)
-transversalAction[gate_, nq_Integer] := transversalAction[gate, nq] = With[
+transversalAction[gate_, nq_Integer] := qecMemoKey[transversalAction[gate, nq]] = With[
     {u = transversalMatrix[gate], basis = transversalPatterns[nq]},
-    Association @ Table[
-        v -> Module[{m = u . transversalPauliMatrix[v] . ConjugateTranspose[u], hit},
-            hit = SelectFirst[
-                Table[
-                    With[{c = Simplify[Tr[ConjugateTranspose[transversalPauliMatrix[w]] . m] / 2^nq]},
-                        If[PossibleZeroQ[c], Nothing, {w, Lookup[$transversalRootPhase, Simplify[c], Missing["Phase"]]}]
-                    ],
-                    {w, basis}
-                ],
-                True &
-            ];
-            If[ MissingQ[hit] || MissingQ[hit[[2]]],
-                Message[QECTransversalGate::phase, gate]; Return[$Failed, Module],
-                Append[hit[[1]], hit[[2]]]
-            ]
-        ],
-        {v, basis}
-    ]
+    {matrices = Normal[pauliRowMatrix[#]] & /@ basis},
+    AssociationThread[Most /@ basis, pauliImage[u . # . ConjugateTranspose[u], basis, matrices, gate] & /@ matrices]
+]
+
+(* The one basis Pauli with a nonzero trace overlap, and its coefficient as a power
+   of i; a coefficient that is not a fourth root of unity means the gate was not
+   Clifford. *)
+pauliImage[m_, basis_List, matrices_List, gate_] := Replace[
+    FirstCase[
+        Transpose[{basis, matrices}],
+        {w_, e_} :> With[{c = Simplify[Tr[ConjugateTranspose[e] . m] / Length[e]]}, {w, c} /; ! PossibleZeroQ[c]],
+        Missing["NotFound"],
+        {1}
+    ],
+    {
+        {w_, c_} /; KeyExistsQ[$transversalRootPhase, Simplify[c]] :> Append[Most[w], $transversalRootPhase[Simplify[c]]],
+        _ :> qecMessageFailure[QECCircuit::phase, gate]
+    }
 ]
 
 
 (* ---- conjugation of a Pauli row by the transversal gate ---- *)
 
-(* Factors on different qubits commute and are each Hermitian in the E(x, z)
-   convention, so the image is read off qubit by qubit and the phases simply add. *)
-transversalConjugate[gate_, row_List] := With[
-    {n = pauliQubits[row], t = transversalAction[gate, 1]},
-    With[{img = Table[t[{row[[q]], row[[n + q]]}], {q, n}]},
-        Join[img[[All, 1]], img[[All, 2]], {Mod[Last[row] + Total[img[[All, 3]]], 4]}]
-    ]
-]
-
-(* Two blocks, laid out as Register.wl lays them out: qubit q of block 1 is q and
-   qubit q of block 2 is n + q, so a row of 2n qubits has its four bits for the
-   pair at q, n + q (the x half) and 2n + q, 3n + q (the z half). *)
-transversalPairConjugate[gate_, row_List, n_Integer] := With[
-    {t = transversalAction[gate, 2]},
-    With[{img = Table[t[{row[[q]], row[[n + q]], row[[2 n + q]], row[[3 n + q]]}], {q, n}]},
-        Join[
-            img[[All, 1]], img[[All, 2]], img[[All, 3]], img[[All, 4]],
-            {Mod[Last[row] + Total[img[[All, 5]]], 4]}
-        ]
-    ]
-]
-
-
-(* ---- two blocks as a code in their own right ---- *)
-
-(* The stabilizer of two blocks is the direct sum, and building it as an ordinary
-   code association is what lets codeStabilizerElement -- signs and all -- answer
-   membership for the pair with no second implementation. *)
-transversalPairCode[a_Association] := transversalPairCode[a] = With[
-    {n = a["Qubits"], mat = a["CheckMatrix"], z = gf2Zero[a["Qubits"]]},
-    <|
-        "CheckMatrix" -> Join[
-            Table[Join[r[[1 ;; n]], z, r[[n + 1 ;; 2 n]], z], {r, mat}],
-            Table[Join[z, r[[1 ;; n]], z, r[[n + 1 ;; 2 n]]], {r, mat}]
-        ],
-        "Phases" -> Join[a["Phases"], a["Phases"]],
-        "Qubits" -> 2 n
-    |>
-]
-
-(* The logical operators of the pair, block by block rather than from the pair's
-   own standard form: the question is what the gate does to THIS block's qubit and
-   THAT block's qubit, so the basis has to be the block-wise one. *)
-transversalPairLogicals[a_Association] := transversalPairLogicals[a] = With[
-    {n = a["Qubits"], v = codeLogicalVectors[a], z = gf2Zero[a["Qubits"]]},
-    Association @ Table[
-        key -> Join[
-            Table[Join[r[[1 ;; n]], z, r[[n + 1 ;; 2 n]], z, {Last[r]}], {r, v[key]}],
-            Table[Join[z, r[[1 ;; n]], z, r[[n + 1 ;; 2 n]], {Last[r]}], {r, v[key]}]
-        ],
-        {key, {"X", "Z"}}
-    ]
+(* The gate acts on the given blocks of n qubits each, one block or a pair, inside a row
+   that may hold more.  Factors on different qubits commute and are each Hermitian in the
+   E(x, z) convention, so the image is read off qubit by qubit and the phases simply add. *)
+transversalConjugate[gate_, row_List, n_Integer, blocks_List] := With[
+    {halves = Partition[symplecticPart[row], n]},
+    {acted = Join[blocks, Length[halves] / 2 + blocks]},
+    {images = Transpose[transversalAction[gate, Length[blocks]] /@ Transpose[halves[[acted]]]]},
+    Append[Catenate[ReplacePart[halves, Thread[acted -> Most[images]]]], Mod[phasePart[row] + Total[Last[images]], 4]]
 ]
 
 
 (* ---- is it a gate gadget at all ---- *)
 
-(* Image of every generator, and whether it is still a stabilizer WITH ITS SIGN.
-   codeStabilizerElement returns the group element with its true phase, so the
-   comparison is on the phase too: an image equal to minus a generator preserves
-   the group as a set of Paulis but not the code space, and is not a gate. *)
-transversalStabilizerImages[a_Association, gate_, nq_Integer] := Module[{code, conj, gens, images},
-    code = If[nq === 2, transversalPairCode[a], a];
-    conj = If[nq === 2, transversalPairConjugate[gate, #, a["Qubits"]] &, transversalConjugate[gate, #] &];
-    gens = codeVectors[code];
-    images = conj /@ gens;
-    Table[
-        With[{elt = codeStabilizerElement[code, images[[i]]]},
-            <|
-                "Generator" -> pauliString[gens[[i]]],
-                "Image" -> pauliString[images[[i]]],
-                "StabilizerQ" -> (! MissingQ[elt] && Last[elt] === Last[images[[i]]])
-            |>
-        ],
-        {i, Length[images]}
-    ]
+(* Image of every generator, and whether it is still a stabilizer WITH ITS SIGN:
+   codeStabilizerMemberQ compares the true phase of the group element too.  An image
+   equal to minus a generator preserves the group as a set of Paulis but not the code
+   space, and is not a gate. *)
+transversalStabilizerImages[a_Association, gate_, nq_Integer] := transversalStabilizerImages[a, gate, Range[nq], nq]
+
+(* on the given blocks, in the order the gate takes them, of a register of so many blocks *)
+transversalStabilizerImages[a_Association, gate_, blocks_List, count_Integer] := With[
+    {code = blockCode[a, count]},
+    stabilizerImage[code, #, transversalConjugate[gate, #, a["Qubits"], blocks]] & /@ codeVectors[code]
 ]
+
+stabilizerImage[code_Association, gen_List, image_List] := <|
+    "Generator" -> pauliString[gen],
+    "Image" -> pauliString[image],
+    "StabilizerQ" -> codeStabilizerMemberQ[code, image]
+|>
 
 transversalValidQ[a_Association, gate_, nq_Integer] :=
     AllTrue[transversalStabilizerImages[a, gate, nq], #["StabilizerQ"] &]
@@ -259,27 +191,15 @@ transversalValidQ[a_Association, gate_, nq_Integer] :=
    is exactly what an Xbar_j factor does -- and the sign is what is left once the
    logical part and the stabilizer part are divided out.  That sign is the answer
    in sec. 11.3, so it is returned, not discarded. *)
-transversalDecompose[a_Association, v_Association, w_List] := Module[
-    {n = a["Qubits"], k = Length[v["X"]], ex, ez, factors, logical, residual, elt},
-
-    ex = Table[symplecticProduct[w, v["Z"][[j]]], {j, k}];
-    ez = Table[symplecticProduct[w, v["X"][[j]]], {j, k}];
-
-    factors = Join[
-        Table[If[ex[[j]] === 1, v["X"][[j]], Nothing], {j, k}],
-        Table[If[ez[[j]] === 1, v["Z"][[j]], Nothing], {j, k}]
-    ];
-
-    (* i^(x z) per logical qubit, so that {1, 1} means Ybar and not Xbar Zbar. *)
-    logical = MapAt[
+transversalDecompose[a_Association, v_Association, w_List] := With[
+    {n = a["Qubits"], ex = symplecticProduct[w, #] & /@ v["Z"], ez = symplecticProduct[w, #] & /@ v["X"]},
+    (* the logical factors w carries, and their product with the sign of their order *)
+    {logical = MapAt[
         Mod[# + Total[ex ez], 4] &,
-        If[factors === {}, pauliIdentity[n], Fold[pauliProduct, factors]],
+        Replace[Join[Pick[v["X"], ex, 1], Pick[v["Z"], ez, 1]], {{} :> pauliIdentity[n], factors_ :> Fold[pauliProduct, factors]}],
         -1
-    ];
-
-    residual = Append[Mod[symplecticPart[w] + symplecticPart[logical], 2], 0];
-    elt = codeStabilizerElement[a, residual];
-
+    ]},
+    {elt = codeStabilizerElement[a, Append[Mod[symplecticPart[w] + symplecticPart[logical], 2], 0]]},
     If[ MissingQ[elt],
         Missing["NotInNormalizer"],
         Join[ex, ez, {Mod[Last[w] - Last[pauliProduct[logical, elt]], 4]}]
@@ -288,17 +208,14 @@ transversalDecompose[a_Association, v_Association, w_List] := Module[
 
 (* The logical action as a list of Pauli strings on the logical qubits: the images
    of Xbar_1..Xbar_k first, then of Zbar_1..Zbar_k. *)
-transversalLogicalAction[a_Association, gate_, nq_Integer] := Module[{code, logicals, conj},
-    code = If[nq === 2, transversalPairCode[a], a];
-    logicals = If[nq === 2, transversalPairLogicals[a], codeLogicalVectors[a]];
-    conj = If[nq === 2, transversalPairConjugate[gate, #, a["Qubits"]] &, transversalConjugate[gate, #] &];
-    Table[
-        Replace[
-            transversalDecompose[code, logicals, conj[row]],
-            {r_List :> pauliString[r], m_ :> m}
-        ],
-        {row, Join[logicals["X"], logicals["Z"]]}
-    ]
+transversalLogicalAction[a_Association, gate_, nq_Integer] := transversalLogicalAction[a, gate, Range[nq], nq]
+
+transversalLogicalAction[a_Association, gate_, blocks_List, count_Integer] := With[
+    {code = blockCode[a, count], logicals = blockLogicals[a, count]},
+    Replace[
+        transversalDecompose[code, logicals, transversalConjugate[gate, #, a["Qubits"], blocks]],
+        r_List :> pauliString[r]
+    ] & /@ Join[logicals["X"], logicals["Z"]]
 ]
 
 
@@ -308,33 +225,34 @@ transversalLogicalAction[a_Association, gate_, nq_Integer] := Module[{code, logi
    Clifford up to a global phase, which is all a gate gadget determines anyway. *)
 transversalGeneratorImages[gate_, nq_Integer] := With[
     {t = transversalAction[gate, nq], z = gf2Zero[nq]},
-    Join[
-        Table[pauliString[t[Join[Normal @ UnitVector[nq, j], z]]], {j, nq}],
-        Table[pauliString[t[Join[z, Normal @ UnitVector[nq, j]]]], {j, nq}]
+    pauliString[t[#]] & /@ Join[
+        Join[Normal @ UnitVector[nq, #], z] & /@ Range[nq],
+        Join[z, Normal @ UnitVector[nq, #]] & /@ Range[nq]
     ]
 ]
 
 (* One representative of each of the 24 one-qubit Cliffords, as a word in H and S,
    with the named gates preferred as labels: the naming table is built by looking
    up an action, so a gate that has a name gets it and the rest keep their word. *)
-transversalCliffordWords[nq_Integer] := transversalCliffordWords[nq] = DeleteDuplicatesBy[
-    Join[{{}}, Catenate[Table[Tuples[{"H", "S"}, l], {l, 1, 6}]]],
+transversalCliffordWords[nq_Integer] := qecMemoKey[transversalCliffordWords[nq]] = DeleteDuplicatesBy[
+    Join[{{}}, Catenate[Tuples[{"H", "S"}, #] & /@ Range[6]]],
     transversalGeneratorImages[#, nq] &
 ]
 
 (* The naming table, images -> label.  The named gates go in LAST so that they win
    the key they share with a word: the transversal S of the 7-qubit code is to be
    reported as "Sdg", not as "SSS". *)
-transversalGateNames[nq_Integer] := transversalGateNames[nq] = Association @ Which[
-    nq === 1,
-        Join[
-            Table[transversalGeneratorImages[w, 1] -> If[w === {}, "I", StringJoin[w]], {w, transversalCliffordWords[1]}],
-            Table[transversalGeneratorImages[g, 1] -> g, {g, $transversalOneQubitGates}]
-        ],
-    nq === 2,
-        Table[transversalGeneratorImages[g, 2] -> g, {g, $transversalTwoQubitGates}],
-    True, {}
+transversalGateNames[nq_Integer] := qecMemoKey[transversalGateNames[nq]] = Association[gateNameRules[nq]]
+
+gateNameRules[1] := Join[
+    transversalGeneratorImages[#, 1] -> wordLabel[#] & /@ transversalCliffordWords[1],
+    transversalGeneratorImages[#, 1] -> # & /@ $transversalOneQubitGates
 ]
+gateNameRules[2] := transversalGeneratorImages[#, 2] -> # & /@ $transversalTwoQubitGates
+gateNameRules[_Integer] := {}
+
+wordLabel[{}] := "I"
+wordLabel[w_List] := StringJoin[w]
 
 transversalName[action_List, nq_Integer] := Lookup[transversalGateNames[nq], Key[action], Missing["NotNamed"]]
 
@@ -345,16 +263,14 @@ transversalName[action_List, nq_Integer] := Lookup[transversalGateNames[nq], Key
    is the length of the sequence and not the number of qubits.  "I" emits nothing:
    an identity gate is not a fault location of its own, it is a wait, and waits are
    the noise model's business (Noise.wl), not this file's. *)
-transversalInstructions["I", _Integer] := {}
+transversalInstructions[gate_, n_Integer] := transversalInstructions[gate, n, Range[transversalQubits[gate]]]
 
-transversalInstructions[gate_String, n_Integer] /; MemberQ[$transversalOneQubitGates, gate] :=
-    Table[{gate, q}, {q, n}]
+transversalInstructions["I", _Integer, _List] := {}
 
-transversalInstructions[gate_String, n_Integer] /; MemberQ[$transversalTwoQubitGates, gate] :=
-    Table[{gate, q, n + q}, {q, n}]
+(* on the given blocks: one, or a control and a target *)
+transversalInstructions[gate_String, n_Integer, blocks_List] := Thread[{gate, Sequence @@ (blockQubits[n, #] & /@ blocks)}]
 
-transversalInstructions[seq_List, n_Integer] :=
-    Catenate @ Table[transversalInstructions[g, n], {g, seq}]
+transversalInstructions[seq_List, n_Integer, blocks_List] := Catenate[transversalInstructions[#, n, blocks] & /@ seq]
 
 
 (* ---- construction ---- *)
@@ -366,111 +282,89 @@ transversalGateQ[seq_List] := AllTrue[seq, StringQ[#] && MemberQ[$transversalOne
 
 transversalGateQ[_] := False
 
-QECTransversalGate[code_QECCode, gate_] := If[
-    ! transversalGateQ[gate],
-    Message[QECTransversalGate::gate, gate, $transversalOneQubitGates, $transversalTwoQubitGates]; $Failed,
-    QECTransversalGate[<|"Code" -> First[code], "Gate" -> gate|>]
-]
+Options[buildTransversalGate] = {"Blocks" -> Automatic};
+
+(* The record of QECCircuit[code, "TransversalGate"[gate]], or the refusal.  The gate is
+   written as for QuantumCircuitOperator, with blocks in place of qubits: "H" acts on the
+   first block and "CNOT" on the first two, "CNOT" -> {3, 1} from the third to the first.  The
+   circuit has as many blocks as the last one acted on, or "Blocks" of them.  A
+   dagger is spelled as the framework spells it, SuperDagger["S"]; the layer's own name for
+   it is "Sdg". *)
+buildTransversalGate[code_QECCode, spec_, opts : OptionsPattern[]] /; ! FreeQ[spec, _SuperDagger] :=
+    buildTransversalGate[code, spec /. SuperDagger[g_String] :> internalOp[SuperDagger[g]], opts]
+buildTransversalGate[code_QECCode, gate_ -> blocks_, opts : OptionsPattern[]] :=
+    transversalRecord[First[code], gate, Flatten[{blocks}], OptionValue["Blocks"]]
+buildTransversalGate[code_QECCode, gate_, opts : OptionsPattern[]] := transversalRecord[First[code], gate, Automatic, OptionValue["Blocks"]]
+
+transversalRecord[_, gate_, _, _] /; ! transversalGateQ[gate] :=
+    qecMessageFailure[QECCircuit::transversal, gate, $transversalOneQubitGates, $transversalTwoQubitGates]
+transversalRecord[a_, gate_, Automatic, count_] := transversalRecord[a, gate, Range[transversalQubits[gate]], count]
+transversalRecord[_, gate_, blocks_, _] /; ! (MatchQ[blocks, {__Integer ? Positive}] && DuplicateFreeQ[blocks] && Length[blocks] === transversalQubits[gate]) :=
+    qecMessageFailure[QECCircuit::blocks, gate, transversalQubits[gate], blocks]
+transversalRecord[a_, gate_, blocks_, Automatic] := transversalRecord[a, gate, blocks, Max[blocks]]
+transversalRecord[_, _, blocks_, count_] /; ! (IntegerQ[count] && count >= Max[blocks]) :=
+    qecMessageFailure[QECCircuit::blockcount, Max[blocks], count]
+transversalRecord[a_, gate_, blocks_, count_] := <|
+    "Code" -> a,
+    "Gate" -> gate,
+    "ActsOn" -> blocks,
+    "Blocks" -> count,
+    "Qubits" -> count a["Qubits"],
+    "Instructions" -> transversalInstructions[gate, a["Qubits"], blocks]
+|>
 
 (* The scan: which one-qubit Cliffords are transversal on this code, and what each
    one does.  Twenty-four candidates, one representative per class. *)
-QECTransversalGate[code_QECCode, All] := With[{a = First[code]},
-    Association @ Table[
-        With[{name = transversalName[transversalGeneratorImages[w, 1], 1]},
-            If[ transversalValidQ[a, w, 1],
-                name -> transversalLogicalAction[a, w, 1],
-                Nothing
-            ]
-        ],
-        {w, transversalCliffordWords[1]}
-    ]
+transversalScan[a_Association] := Association[
+    transversalName[transversalGeneratorImages[#, 1], 1] -> transversalLogicalAction[a, #, 1] & /@
+        Select[transversalCliffordWords[1], transversalValidQ[a, #, 1] &]
 ]
 
 
 (* ---- properties ---- *)
 
-$transversalProperties = {
-    "Code", "Gate", "Blocks", "Qubits", "LogicalQubits", "Instructions", "Depth",
-    "QuantumCircuitOperator", "Diagram",
-    "TransversalQ", "StabilizerImages", "LogicalAction", "LogicalGate", "Properties"
+gadgetPropertyNames["TransversalGate"] = {
+    "Gate", "Blocks", "LogicalQubits", "TransversalQ", "StabilizerImages", "LogicalAction", "LogicalGate", "LogicalOperatorImages"
 };
 
-transversalData[QECTransversalGate[a_Association]] := a
+gadgetProperty["TransversalGate", a_Association, "Gate"] := a["Gate"]
+gadgetProperty["TransversalGate", a_Association, "Blocks"] := a["Blocks"]
+gadgetProperty["TransversalGate", a_Association, "LogicalQubits"] := a["Blocks"] codeLogicalQubits[a["Code"]]
+gadgetProperty["TransversalGate", a_Association, "TransversalQ"] := transversalGateValidQ[a]
 
-QECTransversalGate[_Association]["Properties"] := $transversalProperties
+transversalGateValidQ[a_Association] := transversalValidQ[a["Code"], a["Gate"], Length[a["ActsOn"]]]
 
-QECTransversalGate[a_Association]["Code"] := QECCode[a["Code"]]
-QECTransversalGate[a_Association]["Gate"] := a["Gate"]
-QECTransversalGate[a_Association]["Blocks"] := transversalQubits[a["Gate"]]
-QECTransversalGate[a_Association]["Qubits"] :=
-    transversalQubits[a["Gate"]] a["Code"]["Qubits"]
-QECTransversalGate[a_Association]["LogicalQubits"] :=
-    transversalQubits[a["Gate"]] codeLogicalQubits[a["Code"]]
-
-QECTransversalGate[a_Association]["Instructions"] :=
-    transversalInstructions[a["Gate"], a["Code"]["Qubits"]]
-
-QECTransversalGate[a_Association]["Depth"] :=
-    If[ListQ[a["Gate"]], Length[DeleteCases[a["Gate"], "I"]], If[a["Gate"] === "I", 0, 1]]
-
-QECTransversalGate[a_Association]["QuantumCircuitOperator"] :=
-    gadgetCircuitOperator[QECTransversalGate[a]["Instructions"]]
-QECTransversalGate[a_Association]["Diagram"] :=
-    gadgetDiagram[QECTransversalGate[a]["Instructions"]]
-
-QECTransversalGate[a_Association]["TransversalQ"] :=
-    transversalValidQ[a["Code"], a["Gate"], transversalQubits[a["Gate"]]]
-
-QECTransversalGate[a_Association]["StabilizerImages"] := Dataset @ transversalStabilizerImages[
-    a["Code"], a["Gate"], transversalQubits[a["Gate"]]
+gadgetProperty["TransversalGate", a_Association, "StabilizerImages"] := Dataset @ transversalStabilizerImages[
+    a["Code"], a["Gate"], a["ActsOn"], a["Blocks"]
 ]
+
+(* A gate that is not transversal has no logical action: the images are there to be looked
+   at, but they are not a gate on the code space. *)
+gadgetProperty["TransversalGate", a_Association, "LogicalAction" | "LogicalGate" | "LogicalOperatorImages"] /; ! transversalGateValidQ[a] :=
+    Missing["NotTransversal"]
 
 (* Reported as an association Xbar_j / Zbar_j -> image, which is how sec. 11.3
-   writes it.  A gate that is not transversal has no logical action: the images are
-   there to be looked at, but they are not a gate on the code space. *)
-QECTransversalGate[a_Association]["LogicalAction"] := Module[{nq, k, action},
-    nq = transversalQubits[a["Gate"]];
-    If[! transversalValidQ[a["Code"], a["Gate"], nq], Return[Missing["NotTransversal"]]];
-    k = nq codeLogicalQubits[a["Code"]];
-    action = transversalLogicalAction[a["Code"], a["Gate"], nq];
-    Association @ Join[
-        Table[{"X", j} -> action[[j]], {j, k}],
-        Table[{"Z", j} -> action[[k + j]], {j, k}]
+   writes it, the logical qubits counted block after block. *)
+gadgetProperty["TransversalGate", a_Association, "LogicalAction"] := With[
+    {action = transversalLogicalAction[a["Code"], a["Gate"], a["ActsOn"], a["Blocks"]]},
+    {k = Length[action] / 2},
+    AssociationThread[Join[{"X", #} & /@ Range[k], {"Z", #} & /@ Range[k]], action]
+]
+
+(* the logical gate on the blocks acted on, in the order the gate takes them *)
+gadgetProperty["TransversalGate", a_Association, "LogicalGate"] :=
+    logicalGateName[transversalLogicalAction[a["Code"], a["Gate"], Length[a["ActsOn"]]]]
+
+(* The physical images of the logical operators of the blocks the gate acts on:
+   {"X", block, j} -> the image of Xbar_j of that block, on the qubits of all blocks. *)
+gadgetProperty["TransversalGate", a_Association, "LogicalOperatorImages"] := With[
+    {n = a["Code"]["Qubits"], k = codeLogicalQubits[a["Code"]], logicals = blockLogicals[a["Code"], a["Blocks"]]},
+    Association @ Flatten @ Table[
+        {name, b, j} -> pauliString[transversalConjugate[a["Gate"], logicals[name][[(b - 1) k + j]], n, a["ActsOn"]]],
+        {name, {"X", "Z"}}, {b, a["ActsOn"]}, {j, k}
     ]
 ]
 
-QECTransversalGate[a_Association]["LogicalGate"] := Module[{nq, action},
-    nq = transversalQubits[a["Gate"]];
-    If[! transversalValidQ[a["Code"], a["Gate"], nq], Return[Missing["NotTransversal"]]];
-    action = transversalLogicalAction[a["Code"], a["Gate"], nq];
-    If[ Length[action] / 2 <= 2,
-        transversalName[action, Length[action] / 2],
-        Missing["NotNamed"]
-    ]
-]
-
-QECTransversalGate[a_Association][prop_String] :=
-    (Message[QECTransversalGate::noprop, prop]; Missing["NotFound", prop])
-
-
-(* ---- formatting ---- *)
-
-QECTransversalGate /: MakeBoxes[
-    obj : QECTransversalGate[a_Association] /; KeyExistsQ[a, "Gate"],
-    form : (StandardForm | TraditionalForm)
-] := BoxForm`ArrangeSummaryBox[
-    QECTransversalGate,
-    obj,
-    None,
-    {
-        BoxForm`SummaryItem[{"Gate: ", If[ListQ[a["Gate"]], StringRiffle[a["Gate"], " "], a["Gate"]]}],
-        BoxForm`SummaryItem[{"Transversal: ", obj["TransversalQ"]}],
-        BoxForm`SummaryItem[{"Logical gate: ", obj["LogicalGate"]}]
-    },
-    {
-        BoxForm`SummaryItem[{"Code: ", QECCode[a["Code"]]["Parameters"]}],
-        BoxForm`SummaryItem[{"Blocks: ", transversalQubits[a["Gate"]]}]
-    },
-    form,
-    "Interpretable" -> False
-]
+(* names exist for one and two logical qubits *)
+logicalGateName[action_List] /; Length[action] <= 4 := transversalName[action, Length[action] / 2]
+logicalGateName[_List] := Missing["NotNamed"]

@@ -28,7 +28,7 @@ Get[FileNameJoin[{
    read, so the tests would silently check the old package. *)
 QECClearCache[];
 
-(* The row functions and helpers that the public QECPauli and QECCode["CSS", ...]
+(* The row functions and helpers that Pauli strings and QECCode["CSS"[...]]
    stand on, in PackageScope since step 5 of the API redesign. *)
 qecPauliWeight = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliWeight"];
 qecPauliCommuteQ = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliCommuteQ"];
@@ -191,7 +191,7 @@ VerificationTest[
     AllTrue[qecNamed,
         Module[{code = QECCode[#], full},
             full = QECCode[code["CompletedGenerators"]];
-            full =!= $Failed && full["Qubits"] === code["Qubits"] && full["LogicalQubits"] === 0
+            ! FailureQ[full] && full["Qubits"] === code["Qubits"] && full["LogicalQubits"] === 0
         ] &
     ],
     True,
@@ -301,3 +301,24 @@ VerificationTest[QECCode["5QubitCode"]["CSSQ"], False, TestID -> "QEC-Structure-
 VerificationTest[QECCode["ShorCode"]["CSSQ"], True, TestID -> "QEC-Structure-css-shor"]
 
 VerificationTest[QECCode[{"XZ", "ZX"}]["CSSQ"], False, TestID -> "QEC-Structure-css-mixed"]
+
+
+(* ---- the type of each check ---- *)
+
+(* The types keep the order of the generators, and the X and Z checks read from them. *)
+VerificationTest[
+    With[{types = Wolfram`QuantumFramework`QEC`PackageScope`codeCheckTypes, checks = Wolfram`QuantumFramework`QEC`PackageScope`cssChecks,
+          split = First[QECCode[{"ZZII", "-XXXX", "-IIZZ"}]], mixed = First[QECCode[{"XZII", "IIXX", "IIZZ"}]], bitFlip = First[QECCode["BitFlipCode"]]},
+        {types /@ {split, mixed, bitFlip}, checks[split, "X"], checks[split, "Z"], checks[bitFlip, "X"], QECCode[#]["CSSQ"] & /@ {split, mixed}}
+    ],
+    {{{"Z", "X", "Z"}, {None, "X", "Z"}, {"Z", "Z"}}, {{1, 1, 1, 1}}, {{1, 1, 0, 0}, {0, 0, 1, 1}}, {}, {True, False}},
+    TestID -> "QEC-Structure-check-types-in-order"
+]
+
+
+(* The identity on two qubits is no element of a stabilizer group on three. *)
+VerificationTest[
+    With[{c = QECCode["BitFlipCode"]}, {c["StabilizerMemberQ", #], c["LogicalPauliQ", #]} & /@ {"II", "III", "ZZI", "ZZII", "XXX"}],
+    {{False, False}, {True, False}, {True, False}, {False, False}, {False, True}},
+    TestID -> "QEC-Structure-a-Pauli-on-other-qubits-is-no-element"
+]

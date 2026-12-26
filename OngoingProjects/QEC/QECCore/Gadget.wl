@@ -4,26 +4,32 @@ Package["Wolfram`QuantumFramework`QEC`"]
 
 PackageScope[gadgetCircuitGates]
 PackageScope[gadgetCircuitOperator]
-PackageScope[gadgetDiagram]
 PackageScope[gadgetDepth]
 PackageScope[gadgetGateCounts]
 PackageScope[gadgetMeasurements]
 PackageScope[gadgetHeralds]
 PackageScope[gadgetLocations]
-PackageScope[$gadgetCircuitProperties]
+PackageScope[gadgetProperty]
+PackageScope[gadgetPropertyNames]
+PackageScope[instructionRules]
+PackageScope[instructionTuples]
+PackageScope[instructionRule]
+PackageScope[instructionTuple]
+PackageScope[internalOp]
+PackageScope[publicOp]
+PackageScope[publicInstructionQ]
+PackageScope[zMeasurementQ]
+PackageScope[oldInstructionQ]
 
 
 (* ============================================================================ *)
 (* What every circuit-bearing object answers.                                   *)
 (*                                                                              *)
-(* Six heads carry an instruction list -- the syndrome circuit, the cat state,  *)
-(* the Pauli measurement, the error-correction gadget, the transversal gate and *)
-(* the fault-tolerant simulation -- and each had written its own "Depth",       *)
-(* "InstructionCount", "GateCounts", "Measurements" and "Heralds" with the same *)
-(* body.  They are written here once and dispatched to from each head, so that  *)
-(* a fix to one is a fix to all six.                                            *)
+(* Two heads carry an instruction list: the circuit QECCircuit and the          *)
+(* transversal gate.  Depth, instruction count, gate counts, measurements and   *)
+(* heralds are read off the list by the functions here, whatever built it.      *)
 (*                                                                              *)
-(* THE PART THAT IS NEW is the bridge to the framework's own circuit object.    *)
+(* The rest is the bridge to the framework's own circuit object.                *)
 (* An instruction list is flat and fast and nobody can look at it; a            *)
 (* QuantumCircuitOperator draws, composes, and runs on a QuantumState.  The     *)
 (* translation is one Replace, and what is interesting about it is what it must *)
@@ -59,19 +65,85 @@ PackageScope[$gadgetCircuitProperties]
 (* ============================================================================ *)
 
 
-(* The properties every circuit-bearing head answers.  Each head still declares its
-   own list -- the house style is explicit dispatch -- but this is the shared part. *)
-$gadgetCircuitProperties = {
-    "Instructions", "Qubits", "Depth", "InstructionCount", "GateCounts",
-    "QuantumCircuitOperator", "Diagram"
-};
+(* What a gadget circuit answers beyond the shared properties: gadgetProperty[kind,
+   record, prop] gives one, and gadgetPropertyNames[kind] lists them.  Each gadget's file
+   defines its own, and QECCircuit asks for them. *)
+
+
+
+(* ---- the two spellings of an instruction ---- *)
+
+(* Inside the layer an instruction is a flat tuple, {"CNOT", c, t}, which is what the
+   frame propagator, the scheduler and every gadget builder pattern-match on.  At the
+   public surface it is spelled exactly as QuantumCircuitOperator spells it, so that a
+   list the layer hands out is a circuit the framework accepts as it is:
+
+     {"R", q}        "Reset" -> q
+     {"M", q}        "Measurement" -> q
+     {"MH", q}       a computational QuantumMeasurementOperator on q labelled "Herald"
+                     (a verification readout, kept apart from the record)
+     {"Sdg", q}      SuperDagger["S"] -> q      (likewise "Vdg", "Tdg")
+     {"CNOT", c, t}  "CNOT" -> {c, t}           (every other gate keeps its name)
+
+   The two functions below are the only crossing between them, and both accept either
+   spelling, so a caller never has to know which one it holds. *)
+$publicOpNames = <|"R" -> "Reset", "M" -> "Measurement", "MH" -> "Herald"|>;
+$internalOpNames = AssociationMap[Reverse, $publicOpNames];
+$daggerOps = <|"Sdg" -> "S", "Vdg" -> "V", "Tdg" -> "T"|>;
+$undaggerOps = AssociationMap[Reverse, $daggerOps];
+
+publicOp[op_String] /; KeyExistsQ[$publicOpNames, op] := $publicOpNames[op]
+publicOp[op_String] /; KeyExistsQ[$daggerOps, op] := SuperDagger[$daggerOps[op]]
+publicOp[op_String] := op
+
+(* built once per qubit: a measurement operator is not free to construct *)
+heraldOperator[q_Integer] := qecMemoKey[heraldOperator[q]] =
+    Wolfram`QuantumFramework`QuantumMeasurementOperator["Computational", {q}, "Label" -> "Herald"]
+
+instructionRule[{"MH", q_Integer}] := heraldOperator[q]
+instructionRule[{op_String, q_}] := publicOp[op] -> q
+instructionRule[{op_String, qs__}] := publicOp[op] -> {qs}
+instructionRule[r : ((_String | _SuperDagger) -> _)] := r
+instructionRule[m_Wolfram`QuantumFramework`QuantumMeasurementOperator] := m
+
+instructionRules[instr_List] := instructionRule /@ instr
+
+internalOp[op_String] := Lookup[$internalOpNames, op, op]
+internalOp[SuperDagger[g_String]] := Lookup[$undaggerOps, g, g <> "dg"]
+
+instructionTuple[(op : (_String | _SuperDagger)) -> qs_List] := Prepend[qs, internalOp[op]]
+instructionTuple[(op : (_String | _SuperDagger)) -> q_] := {internalOp[op], q}
+instructionTuple[{q_Integer}] := {"M", q}
+instructionTuple[m_Wolfram`QuantumFramework`QuantumMeasurementOperator] :=
+    {If[m["Label"] === "Herald", "MH", "M"], First[m["InputOrder"]]}
+instructionTuple[t : {_String, __}] := t
+
+instructionTuples[instr_List] := instructionTuple /@ instr
+
+
+(* What the public surface accepts, and the spellings it no longer does: the tuple,
+   and the layer's own short names in a rule. *)
+publicInstructionQ[x_] := MatchQ[x, ((_String | _SuperDagger) -> (_Integer | {__Integer})) | {_Integer}] || zMeasurementQ[x]
+
+(* An instruction list has one kind of measurement, that of Z on one qubit.  A measurement
+   operator is one when it acts on one qubit and its outcomes are |0><0| and |1><1|, in that
+   order. *)
+zMeasurementQ[m_Wolfram`QuantumFramework`QuantumMeasurementOperator] :=
+    Length[m["InputOrder"]] === 1 && (Normal /@ m["POVMElements"]) == {{{1, 0}, {0, 0}}, {{0, 0}, {0, 1}}}
+zMeasurementQ[_] := False
+oldInstructionQ[x_] := MatchQ[x, {_String, __Integer} | (("R" | "M" | "MH" | "Sdg" | "Vdg" | "Tdg") -> _)]
 
 
 (* ---- the counts, written once ---- *)
 
-gadgetDepth[instr_List, nq_Integer] := Length[circuitSchedule[instr, nq]]
+acceptEitherSpelling[gadgetDepth, gadgetGateCounts, gadgetMeasurements, gadgetHeralds,
+    gadgetLocations, gadgetCircuitGates, gadgetCircuitOperator]
 
-gadgetGateCounts[instr_List] := Counts[First /@ instr]
+
+gadgetDepth[instr_List, nq_Integer, after_Association : <||>] := Length[circuitSchedule[instr, nq, after]]
+
+(* keyed by the public names, the ones the instruction lists themselves use *)
+gadgetGateCounts[instr_List] := KeyMap[publicOp, Counts[First /@ instr]]
 
 gadgetMeasurements[instr_List] := Count[instr, {"M", _}]
 
@@ -98,6 +170,7 @@ gadgetCircuitGates[instr_List] := Replace[instr, {
 gadgetCircuitOperator[instr_List] :=
     Wolfram`QuantumFramework`QuantumCircuitOperator[gadgetCircuitGates[instr]]
 
-(* The drawing is the circuit object's own; options pass through, so a caller can
-   ask for a different size or ordering without this file knowing about it. *)
-gadgetDiagram[instr_List, opts___] := gadgetCircuitOperator[instr]["Diagram", opts]
+(* on n qubits, the ones no instruction acts on included: each has an identity *)
+gadgetCircuitOperator[instr_List, n_Integer] :=
+    gadgetCircuitOperator[Join[instr, {"I", #} & /@ Complement[Range[n], Cases[instr, _Integer, {2}]]]]
+

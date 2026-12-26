@@ -114,11 +114,12 @@ And the circuit is short enough to read in full:
 cat["Instructions"]
 ```
 
-<!-- => {{"R",1},{"R",2},{"R",3},{"R",4},{"H",1},{"CNOT",1,2},{"CNOT",2,3},{"CNOT",3,4},{"R",5},{"CNOT",2,5},{"CNOT",3,5},{"MH",5}} -->
+<!-- => {"Reset" -> 1, "Reset" -> 2, "Reset" -> 3, "Reset" -> 4, "H" -> 1, "CNOT" -> {1, 2}, "CNOT" -> {2, 3}, "CNOT" -> {3, 4}, "Reset" -> 5, "CNOT" -> {2, 5}, "CNOT" -> {3, 5}, QuantumMeasurementOperator[...] (the herald, on qubit 5)} -->
 
 Four resets, a Hadamard and a chain of CNOTs — that is the cat. Then a fifth qubit, two CNOTs from
-the pair being compared, and an `MH`: a measurement whose outcome is a *herald*, deciding whether
-the shot is kept at all.
+the pair being compared, and a measurement of the fifth qubit whose outcome is a *herald*, deciding
+whether the shot is kept at all. Internally it is the instruction `{"MH", 5}`; in the public spelling
+it is a `QuantumMeasurementOperator`.
 
 ---
 
@@ -313,7 +314,7 @@ Each half is readable on its own:
 Take[ec["BitFlipInstructions"], 10]
 ```
 
-<!-- => {{"R",8},...,{"R",14},{"H",14},{"H",13},{"H",12}} — resets, then the ancilla's encoder -->
+<!-- => {"Reset" -> 8,...,"Reset" -> 14,"H" -> 14,"H" -> 13,"H" -> 12} — resets, then the ancilla's encoder -->
 
 and the order of the two halves is a choice with a consequence:
 
@@ -350,10 +351,10 @@ AssociationMap[reg, {"Blocks", "BlockQubits", "Qubits", "StabilizerCount", "Logi
 
 ```wl
 {reg["BlockRange", 2], reg["Index", 2, 3],
- reg["Lift", {{"R", 1}, {"H", 2}, {"CNOT", 1, 2}}, 2]}
+ reg["Lift", {"Reset" -> 1, "H" -> 2, "CNOT" -> {1, 2}}, 2]}
 ```
 
-<!-- => {{8,9,10,11,12,13,14}, 10, {{"R",8},{"H",9},{"CNOT",8,9}}} -->
+<!-- => {{8,9,10,11,12,13,14}, 10, {"Reset" -> 8,"H" -> 9,"CNOT" -> {8, 9}}} -->
 
 A register of one block is the identity on everything — same generators, same label matrix, same
 circuits — which is what keeps the rest of the layer unaffected by this object existing.
@@ -368,7 +369,7 @@ single fault from spreading inside either block.
 reg["TransversalCNOT", 1, 2]
 ```
 
-<!-- => {{"CNOT",1,8},{"CNOT",2,9},{"CNOT",3,10},{"CNOT",4,11},{"CNOT",5,12},{"CNOT",6,13},{"CNOT",7,14}} -->
+<!-- => {"CNOT" -> {1, 8},"CNOT" -> {2, 9},"CNOT" -> {3, 10},"CNOT" -> {4, 11},"CNOT" -> {5, 12},"CNOT" -> {6, 13},"CNOT" -> {7, 14}} -->
 
 Steane EC was already resting on this being the logical CNOT. Here it is computed, by conjugating
 the logical operators through the gate and reading the images off:
@@ -386,7 +387,8 @@ the action of a CNOT on the logical pair.
 On the five-qubit code the same gate does something else, and *how* it fails is worth keeping in
 mind: the $Z$ half of the action still comes out right and only the $X$ half breaks, so a check
 that looked only at the logical operators would have passed half the time. What decides is whether
-the gate maps the stabilizer group to itself — the next section's question.
+the gate maps the stabilizer group to itself — the next section's question. For that code
+`"LogicalAction"` gives `Missing["NotTransversal"]`.
 
 ## 5. `QECTransversalGate` — the gates a code performs for free
 
@@ -492,7 +494,7 @@ preparation, gate and storage gadget put an error correction gadget on each bloc
 after a measurement gadget, whose output is classical.
 
 ```wl
-circuit = {{"R", 1}, {"R", 2}, {"H", 1}, {"CNOT", 1, 2}, {"M", 1}, {"M", 2}};
+circuit = {"Reset" -> 1, "Reset" -> 2, "H" -> 1, "CNOT" -> {1, 2}, "Measurement" -> 1, "Measurement" -> 2};
 ft = QECFaultTolerantCircuit[circuit, steane]
 ```
 
@@ -545,10 +547,10 @@ Now the detail that makes this more than bookkeeping. Asked for a logical $S$, t
 transversal $S^{\dagger}$:
 
 ```wl
-Union @ Map[First, QECFaultTolerantCircuit[{{"R", 1}, {"S", 1}}, steane]["GadgetInstructions", "Gate"]]
+Union @ Map[First, QECFaultTolerantCircuit[{"Reset" -> 1, "S" -> 1}, steane]["GadgetInstructions", "Gate"]]
 ```
 
-<!-- => {"Sdg"} -->
+<!-- => {SuperDagger["S"]} -->
 
 It never emits "the transversal version of the gate it was asked for" — it asks which word has the
 requested *logical* action, which is section 5 doing work. A protocol assembled by name would
@@ -693,11 +695,27 @@ the comparison alike.
   "of" -> Binomial[rect["Locations"], 2]|>
 ```
 
-<!-- => <|"singles" -> 0, "pairs" -> 67051, "of" -> 303031|> -->
+<!-- => <|"singles" -> 0, "pairs" -> 79043, "of" -> 303031|> -->
 
 No single location is malignant — Theorem 14.1, checked on this circuit, and with the bare encoder
 it fails (`QECExtendedRectangle[steane, "H", "Ancilla" -> "Encoder"]["MalignantSingles"]` is 42).
-Of the 303 031 pairs, 67 051 are malignant, about one in four.
+Of the 303 031 pairs, 79 043 are malignant, about one in four.
+
+---
+
+The zero matters. If one fault can make an exRec fail, its failure probability has a term linear in
+$p$, and no bound that starts at $p^2$ covers it at low noise. So the bounds check it first, and with
+the bare encoder they refuse, naming a location where a single fault is fatal:
+
+```wl
+QECExtendedRectangle[steane, "H", "Ancilla" -> "Encoder"]["FaultToleranceCheck"]
+```
+
+<!-- => <|"Status" -> "Violated", "MalignantSingles" -> 42, "Witness" -> <|"Index" -> 114, "Type" -> "Preparation"|>, "Obligations" -> {}|> -->
+
+`"BadProbabilityBound"` stays available: it bounds the probability that two or more locations fault,
+which is true for any circuit. What is refused is reading it, or anything built on it, as a bound on
+failure.
 
 ---
 
@@ -710,10 +728,10 @@ thc = QECThreshold[steane, "Method" -> "Concatenation"];
   "per exRec" -> (N[#FixedPoint] & /@ thc["ExtendedRectangles"])|>
 ```
 
-<!-- => bound 1.46*10^-5, worst "CNOT"; per exRec: Preparation 2.5*10^-4, Measurement 7.5*10^-4,
-     Wait 4.4*10^-5, H 3.8*10^-5, S 3.2*10^-5, CNOT 1.46*10^-5 -->
+<!-- => bound 1.24*10^-5, worst "CNOT"; per exRec: Preparation 2.5*10^-4, Measurement 7.3*10^-4,
+     Wait 4.4*10^-5, H 3.8*10^-5, S 2.7*10^-5, CNOT 1.24*10^-5 -->
 
-$1.46 \times 10^{-5}$, against $3.3 \times 10^{-6}$ from bad sets. The book reaches
+$1.24 \times 10^{-5}$, against $3.3 \times 10^{-6}$ from bad sets. The book reaches
 $2.7 \times 10^{-5}$ for its protocol with malignant counting *and* circuit optimizations; the extra
 waits of an ASAP layout, and the triples still charged in full, are where the remaining factor lies.
 
@@ -725,7 +743,9 @@ thc["Caveats"]
      this circuit, not the book's; Clifford gates only -->
 
 It is a lower bound three ways over — adversarial errors, triples all charged, one particular
-circuit — and it is meant to be read as one. The same section of the book sets its own bounds of
+circuit — and it is meant to be read as one. It is also conditional: no malignant single location is
+necessary for the concatenation theorem but is not all of it, and `thc["OpenAssumptions"]` lists what
+is assumed for this circuit rather than checked. The same section of the book sets its own bounds of
 this kind next to the roughly $0.7\%$ that simulations give for the surface code (sec. 14.7.4): a
 proof that a threshold exists is not an estimate of where it is.
 
@@ -745,7 +765,9 @@ Clifford up to phase, which a verified cat state can measure (fig. 14.9). On thi
 test operator certifies $T^\dagger_L|+_L\rangle$ rather than $T_L|+_L\rangle$ — the transversal map
 conjugates, as transversal $S$ is logical $S^\dagger$ — so the protocol injects $T^\dagger$, and
 $T = S\,T^\dagger$ costs one more Clifford. On outcome 1 the correction is a transversal $X$, kept in
-the frame, then a transversal $S$; both branches were checked on state vectors.
+the frame, then a transversal $S$. Both branches are checked on state vectors, for every measurement
+string the injection can produce and on the inputs $|0_L\rangle$, $|+_L\rangle$ and
+$S_L|+_L\rangle$.
 
 ```wl
 rT = QECExtendedRectangle[steane, "T"];
@@ -766,6 +788,12 @@ thu = QECThreshold[steane, "Method" -> "Concatenation", "GateSet" -> "Universal"
 ```
 
 <!-- => {2.35*10^-6, "T"} -->
+
+Because the frame cannot search the $\pi/8$ exRec, its single faults are not checked either, and its
+bad-set bound assumes that none of them is malignant; `thu["OpenAssumptions"]` records that. A gate
+set is a promise about which gates the protocol performs, so a code without a gadget for one of them
+has no threshold for the set: Shor's code has no transversal $H$ or $S$ here, and
+`QECThreshold[QECCode["ShorCode"], "GateSet" -> "Universal"]` refuses, naming them.
 
 ---
 

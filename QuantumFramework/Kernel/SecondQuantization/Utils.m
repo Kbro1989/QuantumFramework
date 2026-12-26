@@ -16,7 +16,7 @@ PackageExport["FieldVariables"]
 
 PackageScope["ResolveLadderVariables"]
 
-PackageExport["ToBosonicOperator"]
+PackageExport["ToTruncatedOperator"]
 
 PackageScope["LiftNCScalars"]
 
@@ -44,8 +44,13 @@ SetFockSpaceSize[size:_Integer?Positive:16]:= $FockSize = size;
 OperatorVariance::usage =
 "\!\(\*RowBox[{\"OperatorVariance\", \"[\", RowBox[{StyleBox[\"state\", \"TI\"], \",\", StyleBox[\"op\", \"TI\"]}], \"]\"}]\) computes \[LeftAngleBracket]\!\(\*SuperscriptBox[\"O\", \"2\"]\)\[RightAngleBracket] - \!\(\*SuperscriptBox[\"\[LeftAngleBracket]O\[RightAngleBracket]\", \"2\"]\) of \!\(\*StyleBox[\"op\", \"TI\"]\) in \!\(\*StyleBox[\"state\", \"TI\"]\).";
 
-OperatorVariance[state_QuantumState, op_QuantumOperator]:= 
-	Tr[state["Operator"]@(op^2)]-Tr[state["Operator"]@op]^2
+OperatorVariance[state_QuantumState, op_QuantumOperator] :=
+	If[ state["VectorQ"],
+		With[{opState = op @ state},
+			(state["Dagger"] @ op @ opState)["Scalar"] - (state["Dagger"] @ opState)["Scalar"]^2
+		],
+		Tr[state["Operator"]@(op^2)]-Tr[state["Operator"]@op]^2
+	]
 
 
 General::ladvars = "`1` does not declare ladder operators; give {{c1, \[Ellipsis], cn}, {a1, \[Ellipsis], an}}, creators first, or a WeylAlgebra.";
@@ -78,10 +83,10 @@ ResolveLadderVariables[f_, vars : {cs : {__}, as : {__}}] :=
                 Message[f::ladpairs, vars, daggerVariables[vars]]; $Failed,
             MemberQ[as, _SuperDagger], Message[f::laddagger, FirstCase[as, _SuperDagger]]; $Failed,
             cross =!= None, Message[f::ladpair, Sequence @@ cross]; $Failed,
-            True, Replace[Quiet[Check[WeylAlgebra[vars], $Failed]], {
-                $Failed :> (Message[f::ladvars, vars]; $Failed),
-                alg_ :> <|"Creators" -> cs, "Annihilators" -> as, "Generators" -> Join[cs, as], "Algebra" -> alg,
-                    "Modes" -> AssociationThread[Join[cs, as], Join[#, #] & @ Range[Length[cs]]]|>
+            True, Replace[WeylAlgebra[vars], {
+                alg_NonCommutativeAlgebra :> <|"Creators" -> cs, "Annihilators" -> as, "Generators" -> Join[cs, as], "Algebra" -> alg,
+                    "Modes" -> AssociationThread[Join[cs, as], Join[#, #] & @ Range[Length[cs]]]|>,
+                _ :> (Message[f::ladvars, vars]; $Failed)
             }]
         ]
     ]
@@ -128,16 +133,16 @@ LiftNCScalars[expr_, vars_List] := expr //. {
 }
 
 
-ToBosonicOperator::usage =
-"\!\(\*RowBox[{\"ToBosonicOperator\", \"[\", RowBox[{StyleBox[\"expr\", \"TI\"], \",\", StyleBox[\"vars\", \"TI\"]}], \"]\"}]\) realizes expr in the ladder operators vars as a truncated QuantumOperator.\n\!\(\*RowBox[{\"ToBosonicOperator\", \"[\", RowBox[{StyleBox[\"expr\", \"TI\"], \",\", StyleBox[\"vars\", \"TI\"], \",\", StyleBox[\"size\", \"TI\"]}], \"]\"}]\) truncates each mode to dimension size.";
+ToTruncatedOperator::usage =
+"\!\(\*RowBox[{\"ToTruncatedOperator\", \"[\", RowBox[{StyleBox[\"expr\", \"TI\"], \",\", StyleBox[\"vars\", \"TI\"]}], \"]\"}]\) realizes expr in the ladder operators vars as a truncated QuantumOperator.\n\!\(\*RowBox[{\"ToTruncatedOperator\", \"[\", RowBox[{StyleBox[\"expr\", \"TI\"], \",\", StyleBox[\"vars\", \"TI\"], \",\", StyleBox[\"size\", \"TI\"]}], \"]\"}]\) truncates each mode to dimension size.";
 
-ToBosonicOperator[expr_] := (Message[ToBosonicOperator::argr, ToBosonicOperator, 2]; $Failed)
+ToTruncatedOperator[expr_] := (Message[ToTruncatedOperator::argr, ToTruncatedOperator, 2]; $Failed)
 
 
 orderedPolynomial[(h : NormalOrdered | AntinormalOrdered)[f_, _], lv_, size_] :=
     Module[{x, t, k = Length[lv["Annihilators"]], xs, p, pow, block},
         xs = Array[x, 2 k];
-        p = Normal @ Series[dequantize[f, Thread[lv["Generators"] -> t xs]], {t, 0, 2 k (size - 1)}] /. t -> 1;
+        p = Normal @ Series[dequantize[f /. Inactive[Sum][u_, {j_, j0_, Infinity}] :> Sum[u, {j, j0, size - 1}], Thread[lv["Generators"] -> t xs]], {t, 0, 2 k (size - 1)}] /. t -> 1;
         If[ ! PolynomialQ[p, xs], Return[$Failed, Module]];
         pow = NestList[SparseArray[Band[{1, 2}] -> Sqrt[Range[size - 1]], {size, size}] . # &, IdentityMatrix[size, SparseArray], size - 1];
         block = If[h === NormalOrdered, Transpose[pow[[#1 + 1]]] . pow[[#2 + 1]], pow[[#2 + 1]] . Transpose[pow[[#1 + 1]]]] &;
@@ -146,8 +151,8 @@ orderedPolynomial[(h : NormalOrdered | AntinormalOrdered)[f_, _], lv_, size_] :=
             Range[k], size]
     ]
 
-ToBosonicOperator[expr_, vars_, size : _Integer?Positive : $FockSize] :=
-    With[{lv = ResolveLadderVariables[ToBosonicOperator, vars]},
+ToTruncatedOperator[expr_, vars_, size : _Integer?Positive : $FockSize] :=
+    With[{lv = ResolveLadderVariables[ToTruncatedOperator, vars]},
         If[ lv === $Failed,
             $Failed,
             With[{ops = Table[AnnihilationOperator[size, {k}], {k, Length[lv["Annihilators"]]}], g = Alternatives @@ lv["Generators"],
@@ -182,19 +187,10 @@ G2Coherence[\[Psi]_QuantumState] := Block[{aOp, nOp, a2Op, numerator, denominato
     
     a2Op = SuperDagger[aOp] @ SuperDagger[aOp] @ aOp @ aOp;
     
-    Switch[ TimeConstrained[\[Psi]["PureStateQ"], 3, $Aborted],
-        True,
-        (* pure state: inner product formula *)
+    If[ \[Psi]["VectorQ"],
         numerator   = (\[Psi]["Dagger"] @ a2Op @ \[Psi])["Scalar"];
         denominator = (\[Psi]["Dagger"] @ nOp  @ \[Psi])["Scalar"],
 
-        False,
-        (* mixed state: trace formula Tr(rho O) *)
-        numerator   = Tr[a2Op @ \[Psi]["Operator"]];
-        denominator = Tr[nOp @ \[Psi]["Operator"]],
-
-        _,
-        (* unclassified state: trace formula on the density matrix *)
         numerator   = Tr[a2Op["Matrix"] . \[Psi]["DensityMatrix"]];
         denominator = Tr[nOp["Matrix"] . \[Psi]["DensityMatrix"]]
     ];
@@ -236,7 +232,7 @@ CovarianceMatrix[state_QuantumState, opts : OptionsPattern[]] :=
     CovarianceMatrix[state, Range[state["Qudits"]], opts]
 
 CovarianceMatrix[state_QuantumState, order_?orderQ, OptionsPattern[]] :=
-    Block[{s = OptionValue["QuadratureScaling"], dims = state["Dimensions"], R, A, norm, means, sigma},
+    Block[{s = OptionValue["QuadratureScaling"], dims = state["Dimensions"], R, A, M, rho, norm, means, sigma},
         If[ ! AllTrue[order, 1 <= # <= Length[dims] &],
             Message[CovarianceMatrix::order, order, Length[dims]];
             Return[$Failed]
@@ -247,10 +243,13 @@ CovarianceMatrix[state_QuantumState, order_?orderQ, OptionsPattern[]] :=
             norm  = Re[Conjugate[#] . #] & @ state["StateVector"];
             means = Re[Conjugate[A] . state["StateVector"]];
             sigma = Re[Conjugate[A] . Transpose[A]],
-            A     = # @ state["Operator"] & /@ R;
-            norm  = Re @ Tr @ state["DensityMatrix"];
+            rho   = state["Computational"];
+            M     = #["Ordered", Range[Length[dims]], rho["Output"]]["Matrix"] & /@ R;
+            rho   = rho["DensityMatrix"];
+            A     = # . rho & /@ M;
+            norm  = Re @ Tr @ rho;
             means = Re[Tr /@ A];
-            sigma = Re @ Outer[Tr[#1 @ #2] &, R, A, 1]
+            sigma = Re @ Outer[Total[Transpose[#1] #2, 2] &, M, A, 1]
         ];
         If[ TrueQ[Abs[norm - 1] > 10^-8], Message[CovarianceMatrix::norm, norm]];
         means /= norm;

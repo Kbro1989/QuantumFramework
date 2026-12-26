@@ -342,10 +342,10 @@ BeginTestSection["BosonicExpOrder - SU(1,1) disentangling and squeezing"]
 
 (* Quadratic (two-photon) generators close on su(1,1), so products and sums of
    Exp[alpha a a] and Exp[beta a^dagger a^dagger] disentangle into the
-   Exp[a^dagger a^dagger] . (...)^(a^dagger a) . Exp[a a] normal form. *)
+   Exp[a^dagger a^dagger] . (...)^(a^dagger a) . Exp[a a] disentangled form. *)
 VerificationTest[
     BosonicExpOrder[Exp[k*\[FormalC]**\[FormalC]]**
-    Exp[m*SuperDagger[\[FormalC]]**SuperDagger[\[FormalC]]], $vC],
+    Exp[m*SuperDagger[\[FormalC]]**SuperDagger[\[FormalC]]], $vC, "Ordering" -> "Disentangled"],
     E^((m*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalC]], 2])/
     (1 - 4*k*m))**(1 - 4*k*m)^(-SuperDagger[\[FormalC]]**\[FormalC])**
     E^((k*GeneralizedPower[NonCommutativeMultiply, \[FormalC], 2])/(1 - 4*k*m))/Sqrt[1 - 4*k*m],
@@ -354,7 +354,7 @@ VerificationTest[
 
 VerificationTest[
     BosonicExpOrder[Exp[Conjugate[\[Lambda]]*\[FormalC]**\[FormalC]]**
-    Exp[\[Lambda]*SuperDagger[\[FormalC]]**SuperDagger[\[FormalC]]], $vC],
+    Exp[\[Lambda]*SuperDagger[\[FormalC]]**SuperDagger[\[FormalC]]], $vC, "Ordering" -> "Disentangled"],
     E^((\[Lambda]*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalC]], 2])/
     (1 - 4*\[Lambda]*Conjugate[\[Lambda]]))**(1 - 4*\[Lambda]*Conjugate[\[Lambda]])^
     (-SuperDagger[\[FormalC]]**\[FormalC])**
@@ -367,10 +367,10 @@ VerificationTest[
    comparison rounds every Real to twelve digits before matching. *)
 VerificationTest[
     Evaluate[BosonicExpOrder[Exp[0.5*SuperDagger[\[FormalA]]**SuperDagger[\[FormalA]] -
-    0.2*\[FormalA]**\[FormalA]], $vA]],
+    0.2*\[FormalA]**\[FormalA]], $vA, "Ordering" -> "Disentangled"]],
     E^(0.4425138959884551*GeneralizedPower[NonCommutativeMultiply,
-    SuperDagger[\[FormalA]], 2])**(0.9103119246332295/
-    E^(0.18793592776541562*SuperDagger[\[FormalA]]**\[FormalA]))**
+    SuperDagger[\[FormalA]], 2])**(0.9103119246332295*
+    0.8286678001294546^(SuperDagger[\[FormalA]]**\[FormalA]))**
     E^(-0.17700555839538204*GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]),
     SameTest -> Function[{a, b},
         (a /. x_Real :> Round[x, 1.*^-12]) === (b /. x_Real :> Round[x, 1.*^-12])],
@@ -381,7 +381,7 @@ VerificationTest[
    keeping the su(1,1) structure the float form collapses. *)
 VerificationTest[
     BosonicExpOrder[Exp[(1/2)*SuperDagger[\[FormalA]]**SuperDagger[\[FormalA]] -
-    (1/5)*\[FormalA]**\[FormalA]], $vA],
+    (1/5)*\[FormalA]**\[FormalA]], $vA, "Ordering" -> "Disentangled"],
     E^((Sqrt[5/2]*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], 2]*
     Tanh[Sqrt[2/5]])/2)**Sech[Sqrt[2/5]]^(1/2 + SuperDagger[\[FormalA]]**\[FormalA])**
     E^(-((GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]*Tanh[Sqrt[2/5]])/Sqrt[10])),
@@ -391,7 +391,7 @@ VerificationTest[
 VerificationTest[
     BosonicExpOrder[
     Exp[k*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], 2] -
-    \[Beta]*\[FormalA]**\[FormalA]], $vA],
+    \[Beta]*\[FormalA]**\[FormalA]], $vA, "Ordering" -> "Disentangled"],
     E^((k*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], 2]*
     Tan[2*Sqrt[(-k)*\[Beta]]])/(2*Sqrt[(-k)*\[Beta]]))**
     Sec[2*Sqrt[(-k)*\[Beta]]]^(1/2 + SuperDagger[\[FormalA]]**\[FormalA])**
@@ -403,7 +403,7 @@ VerificationTest[
 VerificationTest[
     BosonicExpOrder[
     Exp[k*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], 2] -
-    \[Beta]*GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vA],
+    \[Beta]*GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vA, "Ordering" -> "Disentangled"],
     E^((k*GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], 2]*
     Tan[2*Sqrt[(-k)*\[Beta]]])/(2*Sqrt[(-k)*\[Beta]]))**
     Sec[2*Sqrt[(-k)*\[Beta]]]^(1/2 + SuperDagger[\[FormalA]]**\[FormalA])**
@@ -415,7 +415,7 @@ VerificationTest[
 VerificationTest[
     BosonicExpOrder[Exp[(1/2)*(r/E^(I*\[Theta]))*\[FormalA]**\[FormalA] - 
     (1/2)*(r*E^(I*\[Theta]))*SuperDagger[\[FormalA]]**SuperDagger[\[FormalA]]], $vA,
-    Assumptions -> r > 0],
+    "Ordering" -> "Disentangled", Assumptions -> r > 0],
     E^((-(1/2))*E^(I*\[Theta])*GeneralizedPower[NonCommutativeMultiply, 
     SuperDagger[\[FormalA]], 2]*Tanh[r])**Sech[r]^(SuperDagger[\[FormalA]]**\[FormalA] + 1/2)**
     E^(((1/2)*GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]*Tanh[r])/E^(I*\[Theta])),
@@ -426,7 +426,7 @@ VerificationTest[
     BosonicExpOrder[
     Exp[(1/2)*(r*E^(I*\[Theta]))*GeneralizedPower[NonCommutativeMultiply,
     SuperDagger[\[FormalA]], 2] - (1/2)*(r/E^(I*\[Theta]))*
-    GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vA, Assumptions -> r > 0],
+    GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vA, "Ordering" -> "Disentangled", Assumptions -> r > 0],
     E^((1/2)*E^(I*\[Theta])*GeneralizedPower[NonCommutativeMultiply, 
     SuperDagger[\[FormalA]], 2]*Tanh[r])**Sech[r]^(1/2 + SuperDagger[\[FormalA]]**\[FormalA])**
     E^(((-(1/2))*GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]*Tanh[r])/E^(I*\[Theta])),
@@ -439,7 +439,7 @@ VerificationTest[
     With[{a = \[FormalA], ad = SuperDagger[\[FormalA]]},
         {
             SqueezeOperator[{r, th}, Infinity, {a}, "Ordering" -> "Normal"],
-            Simplify[BosonicExpOrder[SqueezeOperator[{r, th}, Infinity, {a}], $vA, Assumptions -> r > 0 && th \[Element] Reals] -
+            Simplify[BosonicExpOrder[SqueezeOperator[{r, th}, Infinity, {a}], $vA, "Ordering" -> "Disentangled", Assumptions -> r > 0 && th \[Element] Reals] -
                 SqueezeOperator[{r, th}, Infinity, {a}, "Ordering" -> "Normal"], r > 0 && th \[Element] Reals]
         }
     ],
@@ -457,10 +457,47 @@ VerificationTest[
             {"Normal", "Weak", "Antinormal"},
         FreeQ[Normal[SqueezeOperator[{r, th}, 4, "Ordering" -> #]["Matrix"]], Abs | Arg | Conjugate] & /@ {"Normal", "Weak", "Antinormal"},
         Simplify[Normal[SqueezeOperator[{r, th}, 4]["Matrix"]][[{1, 2, 3}, {1, 2, 1}]] -
-            Outer[BosonicMatrixElement[{#1, #2}, SqueezeOperator[{r, th}]] &, {0, 1, 2}, {0, 1, 0}], r > 0 && th \[Element] Reals]
+            Outer[BosonicMatrixElement[{#1, #2}, SqueezeOperator[{r, th}, Infinity, FieldVariables[]], FieldVariables[], Assumptions -> r > 0] &, {0, 1, 2}, {0, 1, 0}], r > 0 && th \[Element] Reals]
     },
     {{True, True, True}, {True, True, True}, ConstantArray[0, {3, 3}]},
     TestID -> "SqueezeOperatorPolarTruncated"
+]
+
+(* A function of N left in front of the ladders is normal ordered through its normal symbol e^-z Sum f(n) z^n/n!:
+   closed for Kerr conjugation, e^(c N^2) a e^(-c N^2) = e^-c :e^((e^(-2c) - 1) N): a, and an inactive series for
+   a N^(1/3) whose "Series" to degree 4 is a + (2^(1/3) - 1) a^dagger a^2 + (3^(1/3) - 2 2^(1/3) + 1)/2 a^dagger^2 a^3. *)
+VerificationTest[
+    With[{a = \[FormalA], ad = SuperDagger[\[FormalA]], p = GeneralizedPower[NonCommutativeMultiply, ##] &},
+        {
+            BosonicExpOrder[Exp[c p[ad ** a, 2]] ** a ** Exp[-c p[ad ** a, 2]], $vA],
+            Simplify[BosonicNormalOrder[First[BosonicExpOrder[a ** Surd[ad ** a, 3], $vA]]["Series", 4] ** a -
+                (a + (2^(1/3) - 1) ad ** p[a, 2] + (3^(1/3) - 2 2^(1/3) + 1)/2 p[ad, 2] ** p[a, 3]), $vA]]
+        }
+    ],
+    {NormalOrdered[E^(-c + (-1 + E^(-2 c)) SuperDagger[\[FormalA]] ** \[FormalA]), $vA] ** \[FormalA], 0},
+    TestID -> "NumberFunctionNormalSymbol"
+]
+
+(* A ladder word beside e^(-tau N) folds into one function of N, kept whole until it is normal ordered, from either side:
+   N e^(-tau N) = e^-tau a^dagger :e^((e^-tau - 1) N): a; a sum of functions of N is normal ordered term by term. *)
+VerificationTest[
+    With[{a = \[FormalA], ad = SuperDagger[\[FormalA]]},
+        {
+            BosonicExpOrder[ad ** a ** Exp[-tau ad ** a], $vA],
+            BosonicExpOrder[Exp[-tau ad ** a] ** ad ** a, $vA],
+            BosonicExpOrder[Exp[c ad ** a] + ad ** a, $vA],
+            Table[BosonicMatrixElement[{k, k}, BosonicExpOrder[ad ** a ** Exp[-tau ad ** a], $vA], $vA] - k E^(-tau k), {k, 0, 3}]
+        }
+    ],
+    With[{n = SuperDagger[\[FormalA]] ** \[FormalA]},
+        {
+            NormalOrdered[E^(-tau + (-1 + E^-tau) n) n, $vA],
+            NormalOrdered[E^(-tau + (-1 + E^-tau) n) n, $vA],
+            n + NormalOrdered[E^((-1 + E^c) n), $vA],
+            {0, 0, 0, 0}
+        }
+    ],
+    TestID -> "LadderWordBesideNumberExponential"
 ]
 
 (* Any single-mode exponent of degree two, e^{t(q a^2 + p a^dagger^2 + w N + mu a^dagger + nu a)}, disentangles
@@ -481,7 +518,7 @@ VerificationTest[
                 Simplify[Normal[Series[BosonicExpOrder[Exp[t h], $vA, "Ordering" -> o[[1]], Assumptions -> assum] /. c_. NonCommutativeMultiply[f__] :> c Times @@ (fac[o[[2]], o[[3]]] /@ {f}), {t, 0, 3}]] -
                     Sum[t^k/k! sym[o[[4]][If[k == 0, 1, NonCommutativeMultiply @@ ConstantArray[h, k]], $vA]], {k, 0, 3}], assum],
                 {h, {q a ** a + p ad ** ad + w ad ** a + mu ad + nu a, (a + ad) ** (a + ad) + mu ad + nu a, w ad ** a + mu ad + nu a}},
-                {o, {{"Normal", ad ** a, E^# - 1 &, BosonicNormalOrder}, {"Antinormal", a ** ad, 1 - E^-# &, BosonicAntinormalOrder}}}
+                {o, {{"Disentangled", ad ** a, E^# - 1 &, BosonicNormalOrder}, {"Antinormal", a ** ad, 1 - E^-# &, BosonicAntinormalOrder}}}
             ]
         ]
     ],
@@ -800,7 +837,7 @@ VerificationTest[
             r E^(I \[Theta]) SuperDagger[\[FormalA]]**SuperDagger[\[FormalB]];
         exact = MatrixExp[(r E^(-I \[Theta]) /. pars) am . bm -
             (r E^(I \[Theta]) /. pars) ConjugateTranspose[am] . ConjugateTranspose[bm]][[idx, idx]];
-        Max[Abs[Normal[ToBosonicOperator[#, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] - exact]] < 10^-12 & /@ {
+        Max[Abs[Normal[ToTruncatedOperator[#, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] - exact]] < 10^-12 & /@ {
             BosonicExpOrder[Exp[gen], $vAB, Assumptions -> r > 0] /. pars,
             BosonicExpOrder[Exp[gen], $vAB, Assumptions -> r > 0, "Ordering" -> "Antinormal"] /. pars,
             BosonicExpOrder[Exp[gen /. pars], $vAB],
@@ -844,7 +881,7 @@ VerificationTest[
             With[{n = Length[an], v = {bd[[;; Length[an]]], an}},
                 With[{ops = Table[KroneckerProduct @@ ReplacePart[ConstantArray[IdentityMatrix[sz], n], j -> low], {j, n}],
                         idx = Flatten[Position[Tuples[Range[0, sz - 1], n], t_ /; Total[t] < sz, {1}, Heads -> False]]},
-                    Max[Abs[(Normal[ToBosonicOperator[BosonicExpOrder[Exp[-I h], v, "Ordering" -> "Disentangled"], v, sz]["Matrix"]] -
+                    Max[Abs[(Normal[ToTruncatedOperator[BosonicExpOrder[Exp[-I h], v, "Ordering" -> "Disentangled"], v, sz]["Matrix"]] -
                         MatrixExp[-I Normal[h /. NonCommutativeMultiply -> Dot /. Join[Thread[v[[1]] -> (Transpose /@ ops)], Thread[an -> ops]]]])[[idx, idx]]]]
                 ]
             ]
@@ -875,7 +912,7 @@ VerificationTest[
         idx = Flatten[Table[s i + j + 1, {i, 0, 2}, {j, 0, 2}]];
         ord = BosonicExpOrder[Exp[0.2 \[FormalA]]**Exp[0.3 SuperDagger[\[FormalB]]]**
             Exp[-0.25 \[FormalB]]**Exp[0.15 SuperDagger[\[FormalA]]], $vAB];
-        Max[Abs[Normal[ToBosonicOperator[ord, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] -
+        Max[Abs[Normal[ToTruncatedOperator[ord, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] -
             KroneckerProduct[
                 (MatrixExp[0.2 am] . MatrixExp[0.15 ConjugateTranspose[am]])[[;; 3, ;; 3]],
                 (MatrixExp[0.3 ConjugateTranspose[am]] . MatrixExp[-0.25 am])[[;; 3, ;; 3]]
@@ -894,6 +931,26 @@ VerificationTest[
     TestID -> "TwoModeCreatorsMoveLeft"
 ]
 
+(* An ordered factor is ranked by its content, not by the vars it carries, so it moves across
+   modes like a bare exponential: creators left in normal order, annihilators left in antinormal. *)
+VerificationTest[
+    {
+        BosonicExpOrder[NormalOrdered[Exp[\[Beta] \[FormalA] ** \[FormalA]], $vAB] **
+            NormalOrdered[Exp[\[Alpha] SuperDagger[\[FormalB]] ** SuperDagger[\[FormalB]]], $vAB], $vAB],
+        BosonicExpOrder[NormalOrdered[Exp[\[Beta] \[FormalA] ** \[FormalA]], $vAB] ** Exp[\[Alpha] SuperDagger[\[FormalB]]], $vAB],
+        BosonicExpOrder[AntinormalOrdered[Exp[\[Alpha] SuperDagger[\[FormalA]] ** SuperDagger[\[FormalA]]], $vAB] **
+            AntinormalOrdered[Exp[\[Beta] \[FormalB] ** \[FormalB]], $vAB], $vAB, "Ordering" -> "Antinormal"]
+    },
+    {
+        NormalOrdered[Exp[\[Alpha] GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalB]], 2]], $vAB] **
+            NormalOrdered[Exp[\[Beta] GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vAB],
+        Exp[\[Alpha] SuperDagger[\[FormalB]]] ** NormalOrdered[Exp[\[Beta] GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vAB],
+        AntinormalOrdered[Exp[\[Beta] GeneralizedPower[NonCommutativeMultiply, \[FormalB], 2]], $vAB] **
+            AntinormalOrdered[Exp[\[Alpha] GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], 2]], $vAB]
+    },
+    TestID -> "TwoModeOrderedFactorsMoveAcrossModes"
+]
+
 VerificationTest[
     Module[{s = 10, big = 40, am, idx, in, ord, rank},
         am = Normal[AnnihilationOperator[big]["Matrix"]];
@@ -903,7 +960,7 @@ VerificationTest[
         ord = BosonicExpOrder[in, $vAB];
         {
             rank /@ List @@ Replace[ord, c_ m_NonCommutativeMultiply /; FreeQ[c, \[FormalA] | \[FormalB]] :> m],
-            Max[Abs[Normal[ToBosonicOperator[ord, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] -
+            Max[Abs[Normal[ToTruncatedOperator[ord, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] -
                 KroneckerProduct[
                     (MatrixExp[0.2 am] . MatrixExp[0.15 ConjugateTranspose[am]])[[;; 3, ;; 3]],
                     (MatrixExp[0.3 ConjugateTranspose[am]] . MatrixExp[-0.25 am])[[;; 3, ;; 3]]
@@ -980,7 +1037,7 @@ VerificationTest[
         bm = N @ KroneckerProduct[IdentityMatrix[s], Normal[AnnihilationOperator[s]["Matrix"]]];
         idx = Flatten[Table[s i + j + 1, {i, 0, 2}, {j, 0, 2}]];
         gen = 0.3 (ConjugateTranspose[am] . ConjugateTranspose[bm] - am . bm) + (0.2 + 0.1 I) ConjugateTranspose[am] - (0.2 - 0.1 I) am;
-        Max[Abs[Normal[ToBosonicOperator[
+        Max[Abs[Normal[ToTruncatedOperator[
             BosonicExpOrder[Exp[r (SuperDagger[\[FormalA]]**SuperDagger[\[FormalB]] - \[FormalA]**\[FormalB]) + g SuperDagger[\[FormalA]] - Conjugate[g] \[FormalA]],
                 $vAB, Assumptions -> r > 0] /. {r -> 0.3, g -> 0.2 + 0.1 I}, {\[FormalA], \[FormalB]}, s]["Matrix"]][[idx, idx]] - MatrixExp[gen][[idx, idx]]]] < 10^-10
     ],
@@ -1046,7 +1103,7 @@ VerificationTest[
         ord = BosonicExpOrder[in, $vA];
         {
             Length[Replace[ord, c_ m_NonCommutativeMultiply /; FreeQ[c, \[FormalA]] :> m]],
-            Max[Abs[Normal[ToBosonicOperator[ord, {\[FormalA]}, size]["Matrix"]][[;; 12, ;; 12]] -
+            Max[Abs[Normal[ToTruncatedOperator[ord, {\[FormalA]}, size]["Matrix"]][[;; 12, ;; 12]] -
                 (Dot @@ Table[MatrixExp[0.1 j ConjugateTranspose[am] - 0.05 j am], {j, 8}])[[;; 12, ;; 12]]]] < 10^-10
         }
     ],
@@ -1153,6 +1210,273 @@ VerificationTest[
     ],
     {0, 0},
     TestID -> "SqueezedVacuumProjector"
+]
+
+EndTestSection[]
+
+
+BeginTestSection["BosonicExpOrder - anti-normal heads"]
+
+(* AN[f] = Integral f(b) |b><b| d^2b/Pi, so normal ordering it is the Gaussian smoothing of its symbol:
+   the thermal state from its P function e^(-|b|^2/nb)/(Pi nb) is :e^(-N/(1 + nb)):/(1 + nb). *)
+VerificationTest[
+    With[{a = \[FormalA], ad = SuperDagger[\[FormalA]]},
+        Replace[BosonicExpOrder[AntinormalOrdered[Exp[-a ** ad/nb]/nb, $vA], $vA, Assumptions -> nb > 0],
+            NormalOrdered[f_, _] :> Simplify[f - Exp[-ad ** a/(1 + nb)]/(1 + nb), nb > 0]]
+    ],
+    0,
+    TestID -> "AntinormalThermalFromP"
+]
+
+EndTestSection[]
+
+
+BeginTestSection["BosonicExpOrder - ladder operators around multimode exponentials"]
+
+(* A wing in several modes shifts by its gradient: a_i e^(F(ad)) = e^F (a_i + dF/dad_i) and
+   e^(G(a)) ad_j = (ad_j + dG/da_j) e^G, the shift landing on the other mode for F = x ad bd. *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]]},
+        {
+            BosonicExpOrder[a ** Exp[x ad ** bd], $vAB] === Exp[x ad ** bd] ** (a + x bd),
+            BosonicExpOrder[Exp[y a ** b] ** ad, $vAB] === (ad + y b) ** Exp[y a ** b],
+            BosonicExpOrder[a ** b ** Exp[x ad ** bd + z GeneralizedPower[NonCommutativeMultiply, ad, 2]], $vAB] ===
+                Exp[x ad ** bd + z GeneralizedPower[NonCommutativeMultiply, ad, 2]] **BosonicNormalOrder[(a + x bd + 2 z ad) ** (b + x ad), $vAB]
+        }
+    ],
+    {True, True, True},
+    TestID -> "MultimodeWingShift"
+]
+
+(* Antinormal order mirrors the shift with the opposite sign: e^(x ad bd) a = (a - x bd) e^(x ad bd). *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]]},
+        {
+            BosonicExpOrder[Exp[x ad ** bd] ** a, $vAB, "Ordering" -> "Antinormal"] === (a - x bd) ** Exp[x ad ** bd],
+            BosonicExpOrder[ad ** Exp[y a ** b], $vAB, "Ordering" -> "Antinormal"] === Exp[y a ** b] ** (ad - y b)
+        }
+    ],
+    {True, True},
+    TestID -> "MultimodeWingShiftAntinormal"
+]
+
+(* A ladder operator crosses a middle as a :e^(ad K a): = :e^(ad K a): (1 + K) a and
+   :e^(ad K a): ad = ((1 + K)^T ad) :e^(ad K a):, for mixing and diagonal K. *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]]},
+        With[{m = NormalOrdered[Exp[u (ad ** b + a ** bd)], $vAB],d = NormalOrdered[Exp[u ad ** a + w bd ** b], $vAB]},
+            {
+                BosonicExpOrder[a ** m, $vAB] === m ** a + u m ** b,
+                BosonicExpOrder[m ** ad, $vAB] === ad ** m + u bd ** m,
+                BosonicExpOrder[(a + bd) ** d, $vAB] === (1 + u) d ** a + bd ** d
+            }
+        ]
+    ],
+    {True, True, True},
+    TestID -> "LadderThroughMiddle"
+]
+
+(* An exponential wing crosses a mixing middle M = :e^(u ad b + v bd a): the same way, e^(P(a)) M = M e^(P((1 + K) a)) and
+   M e^(G(ad)) = e^(G((1 + K)^T ad)) M with K = {{0, u}, {v, 0}}. Since M|w> is proportional to |(1 + K) w>, the coherent
+   element of the first is e^(P((1 + K) w)) <u|M|w>. *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]], sq = GeneralizedPower[NonCommutativeMultiply, #, 2] &},
+        With[{m = NormalOrdered[Exp[u ad ** b + v bd ** a], $vAB]},
+            {
+                Replace[BosonicExpOrder[Exp[al a + be sq[a]] ** m, $vAB],
+                    _NormalOrdered ** Exp[e_] :> Simplify[e - (al (a + u b) + be (sq[a] + 2 u a ** b + u^2 sq[b]))]],
+                Replace[BosonicExpOrder[m ** Exp[ga bd + de sq[bd]], $vAB],
+                    Exp[e_] ** _NormalOrdered :> Simplify[e - (ga (bd + u ad) + de (sq[bd] + 2 u ad ** bd + u^2 sq[ad]))]],
+                Simplify[BosonicMatrixElement[{{u1, u2}, {w1, w2}}, Exp[al a + be sq[a]] ** m, $vAB, "Basis" -> "Coherent"] /
+                    BosonicMatrixElement[{{u1, u2}, {w1, w2}}, m, $vAB, "Basis" -> "Coherent"] - Exp[al (w1 + u w2) + be (w1 + u w2)^2]]
+            }
+        ]
+    ],
+    {0, 0, 0},
+    TestID -> "ExponentialWingThroughMixingMiddle"
+]
+
+(* The antinormal mirror, M = AN[e^(u a bd + v b ad)], K = {{0, v}, {u, 0}} read as creator-annihilator: a creator wing
+   on the left leaves as e^(G((1 - K^T) ad)) and an annihilator wing on the right as e^(P((1 - K) a)). *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]], sq = GeneralizedPower[NonCommutativeMultiply, #, 2] &},
+        With[{m = AntinormalOrdered[Exp[u a ** bd + v b ** ad], $vAB]},
+            {
+                Replace[BosonicExpOrder[Exp[ga ad + de sq[ad]] ** m, $vAB, "Ordering" -> "Antinormal"],
+                    _AntinormalOrdered ** Exp[e_] :> Simplify[e - (ga (ad - u bd) + de (sq[ad] - 2 u ad ** bd + u^2 sq[bd]))]],
+                Replace[BosonicExpOrder[m ** Exp[al b + be sq[b]], $vAB, "Ordering" -> "Antinormal"],
+                    Exp[e_] ** _AntinormalOrdered :> Simplify[e - (al (b - u a) + be (sq[b] - 2 u a ** b + u^2 sq[a]))]]
+            }
+        ]
+    ],
+    {0, 0},
+    TestID -> "ExponentialWingThroughMixingMiddleAntinormal"
+]
+
+(* e^(ga ad bd) e^(al a + be a^2) is already in normal order; its antinormal form has the wings on both sides of a mixing
+   middle, and normal ordering that gives the product back *)
+VerificationTest[
+    With[{p = Exp[ga SuperDagger[\[FormalA]] ** SuperDagger[\[FormalB]]] ** Exp[al \[FormalA] + be GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]]},
+        BosonicExpOrder[BosonicExpOrder[p, $vAB, "Ordering" -> "Antinormal"], $vAB] === p
+    ],
+    True,
+    TestID -> "AntinormalWingsThroughMixingMiddleRoundTrip"
+]
+
+(* Around a coupled Gaussian the order is readable: <m|a U|n> = Sqrt[m_a + 1] <m + e_a|U|n> and
+   <m|U bd|n> = Sqrt[n_b + 1] <m|U|n + e_b>, for a two-mode squeezer and a beamsplitter. *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]], ks = {{0, 0}, {1, 0}, {0, 1}, {1, 1}}},
+        Union @ Flatten @ Table[
+            {
+                Simplify[BosonicMatrixElement[{m, n}, a ** Exp[g], $vAB] - Sqrt[m[[1]] + 1] BosonicMatrixElement[{m + {1, 0}, n}, Exp[g], $vAB], r > 0],
+                Simplify[BosonicMatrixElement[{m, n}, Exp[g] ** bd, $vAB] - Sqrt[n[[2]] + 1] BosonicMatrixElement[{m, n + {0, 1}}, Exp[g], $vAB], r > 0]
+            },
+            {g, {r (ad ** bd - a ** b), I r (ad ** b + bd ** a)}}, {m, ks}, {n, ks}]
+    ],
+    {0},
+    TestID -> "LadderAroundCoupledGaussian"
+]
+
+(* With ladder operators on both sides of a two-mode squeezer the word between them is sorted creators first,
+   so the order stays readable: <m|a U bd|n> = Sqrt[m_a + 1] Sqrt[n_b + 1] <m + e_a|U|n + e_b>. *)
+VerificationTest[
+    With[{a = \[FormalA], b = \[FormalB], ad = SuperDagger[\[FormalA]], bd = SuperDagger[\[FormalB]], ks = {{0, 0}, {1, 0}, {0, 1}, {1, 1}}},
+        With[{u = Exp[r (ad ** bd - a ** b)]},
+            With[{o = BosonicExpOrder[a ** u ** bd, $vAB, Assumptions -> r > 0], ou = BosonicExpOrder[u, $vAB, Assumptions -> r > 0]},
+                Union @ Flatten @ Table[
+                    Simplify[BosonicMatrixElement[{m, n}, o, $vAB] - Sqrt[m[[1]] + 1] Sqrt[n[[2]] + 1] BosonicMatrixElement[{m + {1, 0}, n + {0, 1}}, ou, $vAB], r > 0],
+                    {m, ks}, {n, ks}]
+            ]
+        ]
+    ],
+    {0},
+    TestID -> "LadderBothSidesCoupledGaussian"
+]
+
+EndTestSection[]
+
+
+BeginTestSection["BosonicExpOrder - Series"]
+
+(* One index per monomial of the exponent, words with all creators left: :e^(x N_a + y N_b): has the
+   diagonal (1 + x)^n (1 + y)^m, read here from the series cut at k1, k2 <= 2. *)
+VerificationTest[
+    With[{s = NormalOrdered[Exp[x SuperDagger[\[FormalA]] ** \[FormalA] + y SuperDagger[\[FormalB]] ** \[FormalB]], $vAB]["Series"]},
+        Simplify @ Table[BosonicMatrixElement[{{n, m}, {n, m}}, Activate[s /. Infinity -> 2], $vAB] - (1 + x)^n (1 + y)^m, {n, 0, 1}, {m, 0, 1}]
+    ],
+    ConstantArray[0, {2, 2}],
+    TestID -> "SeriesTwoModes"
+]
+
+(* Truncating at ladder degree 2 gives an operator; :D(al): has <m|.|n> = e^(-|al|^2/2) {{1, -Conjugate[al]}, {al, 1 - |al|^2}} for m, n <= 1. *)
+VerificationTest[
+    With[{s = NormalOrdered[Exp[-al Conjugate[al]/2 + al SuperDagger[\[FormalA]] - Conjugate[al] \[FormalA]], $vA]["Series", 2]},
+        Simplify[Table[BosonicMatrixElement[{m, n}, s, $vA], {m, 0, 1}, {n, 0, 1}] - E^(-al Conjugate[al]/2) {{1, -Conjugate[al]}, {al, 1 - al Conjugate[al]}}]
+    ],
+    ConstantArray[0, {2, 2}],
+    TestID -> "SeriesLadderDegree"
+]
+
+(* The general term in a parameter is written as words, not as a symbol inside the head. *)
+VerificationTest[
+    normalizeIndex[NormalOrdered[Exp[\[Lambda] SuperDagger[\[FormalA]] ** \[FormalB]], $vAB]["Series", \[Lambda]], n],
+    Inactive[Sum][\[Lambda]^n GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalA]], n] **
+        GeneralizedPower[NonCommutativeMultiply, \[FormalB], n]/n!, {n, 0, Infinity}],
+    TestID -> "SeriesGeneralTermWords"
+]
+
+EndTestSection[]
+
+BeginTestSection["BosonicExpOrder - wings with linear and square terms"]
+
+(* e^(al a + be a^2) e^(ga ad + de ad^2) is ordered by one closed rule; its vacuum element is
+   (1 - 4 be de)^(-1/2) e^((al ga + al^2 de + be ga^2)/(1 - 4 be de)). *)
+VerificationTest[
+    With[{a = \[FormalA], ad = SuperDagger[\[FormalA]]},
+        Simplify[BosonicMatrixElement[{0, 0},
+            BosonicExpOrder[Exp[al a + be GeneralizedPower[NonCommutativeMultiply, a, 2]] ** Exp[ga ad + de GeneralizedPower[NonCommutativeMultiply, ad, 2]], $vA], $vA] -
+            (1 - 4 be de)^(-1/2) Exp[(al ga + al^2 de + be ga^2)/(1 - 4 be de)]]
+    ],
+    0,
+    TestID -> "MixedWingPair"
+]
+
+(* In antinormal order the creator wing on the left is the one out of order: the result starts with
+   the annihilator wing, and its coherent element is e^(ga ubar + de ubar^2 + al w + be w^2) <u|w>. *)
+VerificationTest[
+    With[{a = \[FormalA], ad = SuperDagger[\[FormalA]]},
+        With[{o = BosonicExpOrder[Exp[ga ad + de GeneralizedPower[NonCommutativeMultiply, ad, 2]] ** Exp[al a + be GeneralizedPower[NonCommutativeMultiply, a, 2]], $vA, "Ordering" -> "Antinormal"]},
+            {MatchQ[o, _. NonCommutativeMultiply[Power[E, p_ /; FreeQ[p, ad]], ___]],
+             Simplify[BosonicMatrixElement[{u, w}, o, $vA, "Basis" -> "Coherent"] -
+                Exp[ga Conjugate[u] + de Conjugate[u]^2 + al w + be w^2] BosonicMatrixElement[{u, w}, 1, $vA, "Basis" -> "Coherent"]]}
+        ]
+    ],
+    {True, 0},
+    TestID -> "MixedWingPairAntinormal"
+]
+
+EndTestSection[]
+
+BeginTestSection["BosonicExpOrder - adjacent normal-ordered middles"]
+
+(* :e^(ad K a): :e^(ad L a): = :e^(ad ((1 + K)(1 + L) - 1) a):, so two coupled middles become one, whose coherent element
+   is e^(ubar.((1 + K)(1 + L) - 1).w) <u|w> *)
+VerificationTest[
+    With[{ads = First[$vAB], as = Last[$vAB], k = {{1/5, 1/7}, {-1/6, 1/4}}, l = {{-1/3, 1/8}, {1/9, -1/5}}, u = {u1, u2}, w = {w1, w2}},
+        With[{o = BosonicExpOrder[NormalOrdered[Exp[Total[Flatten[k Outer[NonCommutativeMultiply, ads, as]]]], $vAB] **
+                NormalOrdered[Exp[Total[Flatten[l Outer[NonCommutativeMultiply, ads, as]]]], $vAB], $vAB]},
+            {Head[o], Simplify[BosonicMatrixElement[{u, w}, o, $vAB, "Basis" -> "Coherent"] -
+                Exp[Conjugate[u] . ((IdentityMatrix[2] + k) . (IdentityMatrix[2] + l) - IdentityMatrix[2]) . w] BosonicMatrixElement[{u, w}, 1, $vAB, "Basis" -> "Coherent"]]}
+        ]
+    ],
+    {NormalOrdered, 0},
+    TestID -> "NormalOrderedMiddlesMerge"
+]
+
+EndTestSection[]
+
+BeginTestSection["BosonicExpOrder - exponents with a constant term"]
+
+(* e^(c + X) = e^c e^X inside a product, so e^(d a^2) passes e^(-s - tau N) as it passes e^(-tau N), giving e^(d e^(-2 tau) a^2) *)
+VerificationTest[
+    BosonicExpOrder[Exp[d GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]] ** Exp[-s - tau SuperDagger[\[FormalA]] ** \[FormalA]], $vA],
+    E^-s NormalOrdered[Exp[(E^-tau - 1) SuperDagger[\[FormalA]] ** \[FormalA]], $vA] ** Exp[d E^(-2 tau) GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]],
+    TestID -> "ConstantTermBesideWing"
+]
+
+EndTestSection[]
+
+BeginTestSection["BosonicExpOrder - wing pairs over several modes"]
+
+(* e^(al a + be a^2) e^(ga ad bd): a -> a + ga bd under the pair wing, so the coherent element is
+   e^(ga ubar1 ubar2 + al (w1 + ga ubar2) + be (w1 + ga ubar2)^2) <u|w>, symbolic and without a branch message *)
+VerificationTest[
+    With[{o = BosonicExpOrder[Exp[al \[FormalA] + be GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]] ** Exp[ga SuperDagger[\[FormalA]] ** SuperDagger[\[FormalB]]], $vAB]},
+        {FreeQ[First[o] /. SuperDagger[_] -> 1, \[FormalA] | \[FormalB]], FreeQ[Last[o], _SuperDagger],
+            Simplify[BosonicMatrixElement[{{u1, u2}, {w1, w2}}, o, $vAB, "Basis" -> "Coherent"] /
+                (Exp[ga Conjugate[u1] Conjugate[u2] + al (w1 + ga Conjugate[u2]) + be (w1 + ga Conjugate[u2])^2] BosonicMatrixElement[{{u1, u2}, {w1, w2}}, 1, $vAB, "Basis" -> "Coherent"])]}
+    ],
+    {True, True, 1},
+    TestID -> "MultimodeWingPair"
+]
+
+(* the antinormal mirror; this form was checked against the exact Gaussian integral of its antinormal symbol
+   against <u|z><z|w> at al, be, ga = 1/3, 1/5, 1/6 *)
+VerificationTest[
+    BosonicExpOrder[Exp[ga SuperDagger[\[FormalA]] ** SuperDagger[\[FormalB]]] ** Exp[al \[FormalA] + be GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]], $vAB, "Ordering" -> "Antinormal"],
+    Exp[al \[FormalA] + be GeneralizedPower[NonCommutativeMultiply, \[FormalA], 2]] ** AntinormalOrdered[Exp[-2 be ga \[FormalA] ** SuperDagger[\[FormalB]]], $vAB] **
+        Exp[ga (-al SuperDagger[\[FormalB]] + be ga GeneralizedPower[NonCommutativeMultiply, SuperDagger[\[FormalB]], 2] + SuperDagger[\[FormalA]] ** SuperDagger[\[FormalB]])],
+    TestID -> "MultimodeWingPairAntinormal"
+]
+
+(* the cross matrix of e^(a + a b) e^(ad bd) has eigenvalue 1, so the ordered form does not exist: the input comes
+   back unchanged with ::sing and nothing else *)
+VerificationTest[
+    BosonicExpOrder[Exp[\[FormalA] + \[FormalA] ** \[FormalB]] ** Exp[SuperDagger[\[FormalA]] ** SuperDagger[\[FormalB]]], $vAB],
+    Exp[\[FormalA] + \[FormalA] ** \[FormalB]] ** Exp[SuperDagger[\[FormalA]] ** SuperDagger[\[FormalB]]],
+    {BosonicExpOrder::sing},
+    TestID -> "MultimodeWingPairSingular"
 ]
 
 EndTestSection[]

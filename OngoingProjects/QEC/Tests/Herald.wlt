@@ -33,7 +33,9 @@ qecScope = "Wolfram`QuantumFramework`QEC`PackageScope`";
 qecExact  = Symbol[qecScope <> "demExactFailure"];
 qecSamp   = Symbol[qecScope <> "demSampledFailure"];
 qecKeys   = Symbol[qecScope <> "demRowKeys"];
-qecEffect = Symbol[qecScope <> "faultEffect"];
+(* what one set of faults does *)
+qecEffect[a_, instr_, nq_, m_, rounds_, faults_, blocks_ : Automatic] := First @
+    Symbol[qecScope <> "faultEffectsBatch"][a, instr, nq, m, rounds, {faults}, Replace[blocks, Automatic :> ConstantArray[1, m]]];
 qecCodeData = Symbol[qecScope <> "codeData"];
 qecCircInstr = Symbol[qecScope <> "codeCircuitInstructions"];
 
@@ -61,35 +63,35 @@ toyN = <|toy, "Probabilities" -> {0.05, 0.02, 0.30}|>;
 (* THE REGRESSION.  Both routes still return a bare number, and the numbers are the
    ones they always were, so the rest of the suite is untouched by this file. *)
 VerificationTest[
-    Expand[QECLogicalErrorRate[QECCode["BitFlipCode"], QECNoiseModel["BitFlip", p]]],
+    Expand[QECLogicalErrorRate[QECCode["BitFlipCode"], "BitFlip"[p]]],
     3 p^2 - 2 p^3,
     TestID -> "QEC-Herald-code-capacity-unchanged"
 ]
 
 VerificationTest[
     Normal @ Series[
-        QECLogicalErrorRate[QECCode["BitFlipCode"], QECNoiseModel["Circuit", p], "Rounds" -> 1],
+        QECLogicalErrorRate[QECCode["BitFlipCode"], "Circuit"[p], "Rounds" -> 1],
         {p, 0, 1}],
     32 p / 15,
     TestID -> "QEC-Herald-circuit-level-unchanged"
 ]
 
 VerificationTest[
-    Head[QECLogicalErrorRate[QECCode["BitFlipCode"], QECNoiseModel["Circuit", 0.01],
+    Head[QECLogicalErrorRate[QECCode["BitFlipCode"], "Circuit"[0.01],
         20000, "Rounds" -> 1]],
     Real,
     TestID -> "QEC-Herald-no-heralds-gives-a-bare-number"
 ]
 
 VerificationTest[
-    With[{dem = QECDetectorModel[QECCode["BitFlipCode"], QECNoiseModel["Circuit", p], 1]},
+    With[{dem = QECDetectorModel[QECCode["BitFlipCode"], "Circuit"[p], 1]},
         {dem["Heralds"], dem["PostSelectedQ"], dem["HeraldRates"]}
     ],
     {0, False, {}},
     TestID -> "QEC-Herald-extraction-circuit-has-none"
 ]
 
-(* faultEffect grew a third component, and it is empty for a circuit with no heralds. *)
+(* The third component of a fault's effect is empty for a circuit with no heralds. *)
 VerificationTest[
     With[{a = qecCodeData[QECCode["BitFlipCode"]]},
         With[{eff = qecEffect[a, qecCircInstr[a, 1], 5, 2, 1, {{0, 1, {1, 0}}}]},
@@ -180,10 +182,10 @@ VerificationTest[
    distribution -- so a post-selected model hits the limit sooner, and the message
    counts them. *)
 VerificationTest[
-    Block[{$QECExactDetectorLimit = 4},
+    FailureQ[Block[{$QECExactDetectorLimit = 4},
         qecExact[toy, 1]
-    ],
-    $Failed,
+    ]],
+    True,
     {QECLogicalErrorRate::detbig},
     TestID -> "QEC-Herald-heralds-count-toward-the-exact-limit"
 ]
@@ -199,4 +201,31 @@ VerificationTest[
     ],
     True,
     TestID -> "QEC-Herald-decoder-does-not-see-heralds"
+]
+
+(* Sampling does not avoid the likelihood decoder's cost: the decoder itself needs
+   the whole distribution, so a sampled request past the limit is refused before
+   any table is stored or any shot is drawn. *)
+VerificationTest[
+    QECClearCache[];
+    With[{ml = Symbol[qecScope <> "demMaximumLikelihoodData"]},
+        With[{before = Length[DownValues[Evaluate[ml]]]},
+            {FailureQ[Block[{$QECExactDetectorLimit = 4},
+                QECLogicalErrorRate[QECCode["BitFlipCode"], "Circuit"[1/1000], 10, "Rounds" -> 1, "Decoder" -> "MaximumLikelihood"]]],
+             Length[DownValues[Evaluate[ml]]] - before}]],
+    {True, 0},
+    {QECLogicalErrorRate::detbig},
+    TestID -> "QEC-14-sampled-likelihood-refused-before-table"
+]
+
+
+(* The joint law of detectors and observables sums over what the verification checks read:
+   one fault that fires the detector and the check, one that flips the observable alone. *)
+VerificationTest[
+    Expand[Symbol["Wolfram`QuantumFramework`QEC`PackageScope`demJointLaw"][<|
+        "DetectorMatrix" -> {{1}, {0}}, "ObservableMatrix" -> {{0}, {1}}, "HeraldMatrix" -> {{1}, {0}},
+        "Detectors" -> 1, "Observables" -> 1, "Heralds" -> 1,
+        "Locations" -> {1, 2}, "Probabilities" -> {\[FormalP], \[FormalQ]}|>, {}]],
+    Expand[{(1 - \[FormalP]) (1 - \[FormalQ]), (1 - \[FormalP]) \[FormalQ], \[FormalP] (1 - \[FormalQ]), \[FormalP] \[FormalQ]}],
+    TestID -> "QEC-Herald-joint-law-sums-over-the-checks"
 ]

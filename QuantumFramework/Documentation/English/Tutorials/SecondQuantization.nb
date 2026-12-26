@@ -5,7 +5,6 @@
 
 (* CreatedBy='Wolfram 14.3' *)
 
-(*CacheID: 234*)
 (* Internal cache information:
 NotebookFileLineBreakTest
 NotebookFileLineBreakTest
@@ -20,7 +19,7 @@ WindowFrame->Normal*)
 Notebook[{
 
 Cell[CellGroupData[{
-Cell["Second Quantization Functions", "Title",
+Cell["08. Second Quantization Functions", "Title",
  CellChangeTimes->{{3.93429449800943*^9, 3.934294506607502*^9}, {
   3.939236682636523*^9, 3.939236683839617*^9}, {3.93937713766502*^9, 
   3.939377144817137*^9}},
@@ -131550,7 +131549,7 @@ Cell[CellGroupData[{
 Cell["Categorization", "CategorizationSection",
  CellID->96185136,ExpressionUUID->"479f1234-f51c-054b-8210-8cd6a1e67d7e"],
 
-Cell["Tech Note", "Categorization",
+Cell["Tutorial", "Categorization",
  CellLabel->"Entity Type",
  CellID->528877910,ExpressionUUID->"1eef561c-6098-064c-9cbe-f0b0ce2e61f5"],
 

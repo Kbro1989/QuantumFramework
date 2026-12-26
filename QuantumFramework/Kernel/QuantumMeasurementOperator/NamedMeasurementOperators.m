@@ -4,7 +4,7 @@ PackageScope["$QuantumMeasurementOperatorNames"]
 
 
 
-$QuantumMeasurementOperatorNames = {"M", "RandomHermitian", "WignerMICPOVM", "GellMannMICPOVM", "TetrahedronSICPOVM", "QBismSICPOVM", "HesseSICPOVM", "HoggarSICPOVM", "RandomPOVM", "Lueders"}
+$QuantumMeasurementOperatorNames = {"M", "RandomHermitian", "WignerMICPOVM", "GellMannMICPOVM", "SICPOVM", "TetrahedronSICPOVM", "QBismSICPOVM", "HesseSICPOVM", "HoggarSICPOVM", "RandomPOVM", "Lueders"}
 
 
 QuantumMeasurementOperator["M"[args__ : 2], opts___] := QuantumMeasurementOperator[QuantumBasis[args], opts]
@@ -68,6 +68,37 @@ QuantumMeasurementOperator["TetrahedronSICPOVM"[HoldPattern[angles : PatternSequ
         ],
         opts
     ]
+
+QuantumMeasurementOperator::sicdim = "Dimension `1` is unavailable with method `2`. Automatic supports 2 through 15 and 19. The experimental \"Stark\" method accepts dimensions from 5 upward."
+QuantumMeasurementOperator::siccert = "The exact SIC construction for dimension `1` failed at `2`. No measurement was returned."
+
+QuantumMeasurementOperator["SICPOVM"[d : _Integer : 2, methodOpts : OptionsPattern[]],
+    target : {_Integer ? Positive} : {1}, opts : OptionsPattern[]] := Module[
+    {method = OptionValue[{methodOpts, Method -> Automatic}, Method],
+     precision = OptionValue[{methodOpts, WorkingPrecision -> Automatic}, WorkingPrecision], kraus, basis, state, qmo},
+    If[! MatchQ[method, Automatic | "Stark"] || ! MatchQ[precision, Automatic | _Integer ? Positive],
+        Message[QuantumMeasurementOperator::invalidArgs, Defer["SICPOVM"[d, Method -> method, WorkingPrecision -> precision]]];
+        Return[Failure["InvalidArguments", <|"Method" -> method, "WorkingPrecision" -> precision|>]]
+    ];
+    If[If[method === Automatic, ! (2 <= d <= 15 || d == 19), d < 5],
+        Message[QuantumMeasurementOperator::sicdim, d, method];
+        Return[Failure["UnsupportedDimension", <|"MessageTemplate" :> QuantumMeasurementOperator::sicdim, "MessageParameters" -> {d, method}|>]]
+    ];
+    kraus = exactSICKraus[d, method, precision];
+    If[FailureQ[kraus],
+        Message[QuantumMeasurementOperator::siccert, d, kraus["Stage"]];
+        Return[kraus]
+    ];
+    basis = QuantumBasis[
+        QuantumTensorProduct[QuditBasis[Subscript["\[ScriptCapitalS]", #] & /@ Range[d^2]], QuditBasis[d]],
+        QuditBasis[d], "Label" -> "SIC"
+    ];
+    (* The measurement tensor is already ordered as outcome, output, input.
+       Keep the algebraic amplitudes in an array during object validation. *)
+    state = QuantumState[SparseArray[Flatten[kraus]], basis];
+    qmo = QuantumMeasurementOperator[QuantumOperator[state, {Prepend[target, 0], target}, opts], target];
+    cachePOVMElements[qmo, kraus / Sqrt[d]]
+]
 
 QuantumMeasurementOperator["QBismSICPOVM"[d : _Integer : 2], opts___] := Enclose @ QuantumMeasurementOperator[
     QuantumMeasurementOperator[

@@ -3,6 +3,7 @@ Template: Symbol
 Name: QuantumCircuitOperator
 Context: Wolfram`QuantumFramework`
 ContextPath: [Wolfram`TensorNetworks`]
+Typeset: _SuperDagger -> StandardForm
 Paclet: Wolfram/QuantumFramework
 URI: Wolfram/QuantumFramework/ref/QuantumCircuitOperator
 Keywords: [quantum circuit, gate sequence, circuit operator, quantum gate, circuit composition, Qiskit, QASM]
@@ -58,7 +59,7 @@ RelatedGuides: []
 | `"QiskitCircuit"` or `"Qiskit"` | the corresponding circuit in Qiskit (note you need Python as external evaluator for this property) |
 | `"Shift"`,*n* | shift the order of the circuit (the qudits it acts on) by *n* |
 
-- There are many named-circuits, <code>[QuantumCircuitOperator]()[{"*circuitname*",...}]</code>, for example, Bell, Toffoli, Grover (and its many oracles), quantum phase estimation, quantum fourier transform, Bernstein-Vazirani algorithm (and its many oracles), Graph and etc.
+- The following table lists named circuits and their arguments.
 
 |   |   |
 |---|---|
@@ -104,12 +105,6 @@ RelatedGuides: []
 | `"CHSH"` | CHSH Bell-test circuit with measurement angle $\theta$ (default $\pi/4$) |
 | `"LeggettGarg"` | Leggett-Garg circuit for the Leggett-Garg inequality, with measurement angle $\theta$ (default $\pi/4$) |
 | `"WignerCHSH"` | CHSH circuit in the Wigner (WignerMIC) basis, with measurement angle $\theta$ (default $\pi/4$) |
-
-Tutorials
-
-Related Workflows
-
-XXXX
 
 ## Basic Examples
 
@@ -193,7 +188,7 @@ A quantum circuit can include many kinds of quantum objects: here a state, gates
 
 ```wl
 qc = QuantumCircuitOperator[{QuantumState["Bell", "Label" -> "Bell"], 
-    "XY", {"C", "RY"[\[Pi]/4]}, "BitFlip"[.3], "H" -> 2, 
+    "XY", "C"["RY"[\[Pi]/4]], "BitFlip"[.3], "H" -> 2,
     "P"[\[Pi]/3] -> 2, {1}, "M"["X"] -> 2}];
 ```
 
@@ -229,14 +224,15 @@ Some multi-qubit quantum gates:
 
 ```wl
 QuantumCircuitOperator[{"CH", "CS", "CNOT", "CT", "CX", "CY", "CZ", 
-   "CP"[\[Theta]], {"C", "RX"[Subscript[\[Theta], x]] -> 4, {3}}, {"C",
-     "RY"[Subscript[\[Theta], y]] -> 4, {3}}, {"C", 
-    "RZ"[Subscript[\[Theta], z]] -> 4, {3}}, {"R", Subscript[\[Theta],
-      xx], "XX"} -> {3, 4}, {"R", Subscript[\[Theta], yy], 
-     "YY"} -> {3, 4}, {"R", Subscript[\[Theta], zz], "ZZ"} -> {3, 4}, 
+   "CP"[\[Theta]], "C"["RX"[Subscript[\[Theta], x]] -> 4, {3}],
+   "C"["RY"[Subscript[\[Theta], y]] -> 4, {3}],
+   "C"["RZ"[Subscript[\[Theta], z]] -> 4, {3}],
+   "R"[Subscript[\[Theta], xx], "XX"] -> {3, 4},
+   "R"[Subscript[\[Theta], yy], "YY"] -> {3, 4},
+   "R"[Subscript[\[Theta], zz], "ZZ"] -> {3, 4},
    "SWAP" -> {3, 4}, "RootSWAP" -> {3, 4}, 
    "Permutation" -> {3, 4} -> {4, 3}, 
-   "CSWAP", {"C", "RandomUnitary", {3}, {4}}}]["Diagram"]
+   "CSWAP", "C"["RandomUnitary", {3}, {4}]}]["Diagram"]
 ```
 
 ### Named built-in quantum circuits
@@ -745,29 +741,29 @@ One can build a Trotter-Suzuki decomposition to approximate a time evolution.
 First-order decomposition, one step:
 
 ```wl
-QuantumCircuitOperator[{"Trotterization", {QuantumOperator["X", {1, 2}], 
-    QuantumOperator["X", {2, 3}]}, 1, 1, 1}]["Diagram"]
+QuantumCircuitOperator["Trotterization"[{QuantumOperator["X", {1, 2}],
+    QuantumOperator["X", {2, 3}]}, 1, 1, 1]]["Diagram"]
 ```
 
 Second-order decomposition:
 
 ```wl
-QuantumCircuitOperator[{"Trotterization", {QuantumOperator["X", {1, 2}], 
-    QuantumOperator["X", {2, 3}]}, 2, 1, 1}]["Diagram"]
+QuantumCircuitOperator["Trotterization"[{QuantumOperator["X", {1, 2}],
+    QuantumOperator["X", {2, 3}]}, 2, 1, 1]]["Diagram"]
 ```
 
 Second-order decomposition with 4 steps:
 
 ```wl
-QuantumCircuitOperator[{"Trotterization", {QuantumOperator["X", {1, 2}], 
-    QuantumOperator["X", {2, 3}]}, 2, 4, 1}]["Diagram", FontSize -> 8]
+QuantumCircuitOperator["Trotterization"[{QuantumOperator["X", {1, 2}],
+    QuantumOperator["X", {2, 3}]}, 2, 4, 1]]["Diagram", FontSize -> 8]
 ```
 
 Fourth-order decomposition, one step:
 
 ```wl
-QuantumCircuitOperator[{"Trotterization", {QuantumOperator["X", {1, 2}], 
-    QuantumOperator["X", {2, 3}]}, 4, 1, 1}]["Diagram", "ShowGateLabels" -> False]
+QuantumCircuitOperator["Trotterization"[{QuantumOperator["X", {1, 2}],
+    QuantumOperator["X", {2, 3}]}, 4, 1, 1]]["Diagram", "ShowGateLabels" -> False]
 ```
 
 #### PhaseNumber circuit
@@ -820,8 +816,8 @@ decoded == 5
 The PhaseNumber circuits follow the usual addition. Build a circuit encoding 5 and another encoding 3:
 
 ```wl
-qc1 = QuantumCircuitOperator[{"PhaseNumber", 5, 6}];
-qc2 = QuantumCircuitOperator[{"PhaseNumber", 3, 6, False}];
+qc1 = QuantumCircuitOperator["PhaseNumber"[5, 6]];
+qc2 = QuantumCircuitOperator["PhaseNumber"[3, 6, False]];
 ```
 
 Composing them gives the diagram:
@@ -834,7 +830,7 @@ Their composition encodes 5 + 3 = 8:
 
 ```wl
 (qc1/*qc2)["CircuitOperator"] == 
- QuantumCircuitOperator[{"PhaseNumber", 5 + 3, 6}]["CircuitOperator"]
+ QuantumCircuitOperator["PhaseNumber"[5 + 3, 6]]["CircuitOperator"]
 ```
 
 #### Deutsch-Jozsa circuit
@@ -977,7 +973,7 @@ superdense["Diagram", "VerticalGapSize" -> 2]
 Show the connectors as dots, making explicit which wires a gate acts on:
 
 ```wl
-QuantumCircuitOperator[{QuantumOperator[{"R", \[Theta], "XX"}, {1, 
+QuantumCircuitOperator[{QuantumOperator["R"[\[Theta], "XX"], {1,
      3}]}]["Diagram", "ShowConnectors" -> True]
 ```
 
@@ -986,7 +982,7 @@ A nested labeled sub-circuit is drawn inside a gray box, emphasizing that portio
 ```wl
 QuantumCircuitOperator[{"CNOT", 
    QuantumCircuitOperator[{QuantumOperator["SWAP", {2, 4}], 
-     QuantumOperator[{"Phase", \[Gamma]}]}, "MyCir"]}]["Diagram"]
+     QuantumOperator["Phase"[\[Gamma]]]}, "MyCir"]}]["Diagram"]
 ```
 
 Drop the gate labels (hovering the mouse over the diagram still shows them):
@@ -1145,11 +1141,11 @@ pqc = QuantumCircuitOperator[{"RY"[\[Theta]], "RZ"[\[Phi]] -> 2},
 
 ---
 
-`QuantumCircuitOperator` also supports controlled operators with more than one control or target:
+Flip qubit 3 when qubits 1 and 4 are both in state $|1\rangle$ and qubit 2 is in state $|0\rangle$. Filled dots mark controls on one and open circles mark controls on zero.
 
 ```wl
 QuantumCircuitOperator[
-  QuantumOperator[{"C", "X", {1, 4}, {2}}, {3}]]["Diagram"]
+  QuantumOperator["C"["X", {1, 4}, {2}], {3}]]["Diagram"]
 ```
 
 ---
@@ -1163,10 +1159,10 @@ v = QuantumOperator[MatrixPower[PauliMatrix[1], 1/2], "Label" -> "V"];
 Build the decomposition from controlled-$V$ gates and CNOTs:
 
 ```wl
-qc = QuantumCircuitOperator[{QuantumOperator[{"Controlled", v}, {2, 3}],
+qc = QuantumCircuitOperator[{QuantumOperator["Controlled"[v], {2, 3}],
      QuantumOperator["CX"], 
-    QuantumOperator[{"Controlled", v["Dagger"]}, {2, 3}], 
-    QuantumOperator["CX"], QuantumOperator[{"Controlled", v}, {1, 3}]}];
+    QuantumOperator["Controlled"[SuperDagger[v]], {2, 3}],
+    QuantumOperator["CX"], QuantumOperator["Controlled"[v], {1, 3}]}];
 ```
 
 Draw its circuit diagram:
@@ -1557,6 +1553,7 @@ Define a quantum circuit for any objective function:
 
 ```wl
 ClearAll[\[Gamma], \[Beta], qaoa]
+SetAttributes[{\[Gamma], \[Beta]}, NHoldAll]
 qaoa[obj_?SquareMatrixQ, p_ : 1] := With[{l = Length[obj]},
   QuantumCircuitOperator[Join[
      Table["+" -> i, {i, l}],
@@ -1878,14 +1875,165 @@ QuantumCircuitOperator[{QuantumOperator["RandomUnitary", Range[10]],
 
 ## Neat Examples
 
-Design Discussion
+Implement measurement-based quantum computation (a one-way quantum computer) on a 5-qubit linear cluster state to realize an arbitrary single-qubit Euler rotation $R_X(\phi)R_Z(\theta)R_X(\alpha)$ purely through adaptive measurements and Pauli feedforward. First, define an $XY$-plane measurement operator $M(\theta)$ mapped to the computational basis so that outcomes $+1$ and $-1$ trigger standard $0$- and $1$-controlled gates:
 
-Application Notes
+```wl
+m = QuantumMeasurementOperator[
+    Cos[\[Theta]] QuantumOperator["X"] + Sin[\[Theta]] QuantumOperator["Y"],
+    "Parameter" -> \[Theta]
+];
+MM = FullSimplify[m["DiscardExtraQudits"], 0 <= \[Theta] < 2 Pi];
+M[\[Theta]_] := QuantumOperator[
+    QuantumOperator[Inverse[m[\[Theta]]["Eigenbasis"]["Matrix"]]][MM[\[Theta]]],
+    "Label" -> "Measurement"[\[Theta]]
+]
+```
 
-XXXX
+Assemble the 5-qubit MBQC circuit from cluster-state entanglement, classically controlled adaptive measurements, Pauli corrections on the output wire, and tracing out the four measured qubits:
 
-Test Cases
+```wl
+MBQC = QuantumCircuitOperator[{
+    Splice[("+" -> #) & /@ Range[2, 5]],
+    QuantumCircuitOperator[("CZ" -> #) & /@ Partition[Range[5], 2, 1], "Entanglement"],
+    QuantumCircuitOperator[{
+        M[0] -> 1,
+        "C"[M[-\[Alpha]] -> 2, {}, {1}],
+        "C"[M[\[Alpha]] -> 2, {1}],
+        "C"[M[-\[Theta]] -> 3, {}, {2}],
+        "C"[M[\[Theta]] -> 3, {2}],
+        "C"[M[-\[Phi]] -> 4, {1, 3}],
+        "C"[M[-\[Phi]] -> 4, {}, {1, 3}],
+        "C"[M[\[Phi]] -> 4, {1}, {3}],
+        "C"[M[\[Phi]] -> 4, {3}, {1}]
+    }, "Measurement"],
+    QuantumCircuitOperator[{
+        "C"["X" -> 5, {2}, {4}],
+        "C"["X" -> 5, {4}, {2}],
+        "C"["Z" -> 5, {1}, {3}],
+        "C"["Z" -> 5, {3}, {1}]
+    }, "Correction"],
+    Splice[("Trace" -> #) & /@ Range[4]]
+}, "Parameters" -> {\[Phi], \[Theta], \[Alpha]}];
+MBQC["Diagram", ImageSize -> Large]
+```
 
-Function Essay
+Define the equivalent gate-model Euler rotation circuit $R_X(\phi)R_Z(\theta)R_X(\alpha)$:
 
-XXXX
+```wl
+XZX = QuantumCircuitOperator[
+    {"RX"[\[Alpha]], "RZ"[\[Theta]], "RX"[\[Phi]]},
+    "Parameters" -> {\[Phi], \[Theta], \[Alpha]}
+];
+XZX["Diagram"]
+```
+
+Verify that both circuits produce the exact same output density matrix on an arbitrary mixed input state $\rho$:
+
+```wl
+SeedRandom[42];
+\[Rho] = QuantumState["RandomMixed"];
+XZX[0.1, 0.2, 0.3][\[Rho]] == MBQC[0.1, 0.2, 0.3][\[Rho]]
+```
+
+<!-- => True -->
+
+---
+
+Model the double-slit experiment and delayed-choice quantum eraser as parametrized circuits. Start with a single-qubit interferometer whose phase shift $\theta$ produces interference fringes:
+
+```wl
+doubleSlit = QuantumCircuitOperator[
+    {"H", "P"[\[Theta]], "H", "Barrier", {1}},
+    "Parameters" -> \[Theta]
+];
+doubleSlit["Diagram"]
+```
+
+Compute the detection probabilities symbolically as a function of $\theta$:
+
+```wl
+FullSimplify[doubleSlit[]["ProbabilitiesList"], Element[\[Theta], Reals]]
+```
+
+<!-- => {(1 + Cos[\[Theta]])/2, Sin[\[Theta]/2]^2} -->
+
+Entangle a second "which-way" qubit via `"CNOT"` to record path information; interference vanishes and all four joint outcomes become flat with probability $1/4$:
+
+```wl
+whichWay = QuantumCircuitOperator[
+    {"H", "0" -> 2, "CNOT", "P"[\[Theta]], "H", "Barrier", {1}, {2}},
+    "Parameters" -> \[Theta]
+];
+{whichWay["Diagram"], FullSimplify[whichWay[]["ProbabilitiesList"], Element[\[Theta], Reals]]}
+```
+
+Erase the which-way information after the interferometer by measuring the second qubit in the $X$ basis, rotating by an angle $\phi$, and post-selecting on $\langle 0|$:
+
+```wl
+eraser = QuantumCircuitOperator[{
+    "H", "0" -> 2, "CNOT", "P"[\[Theta]], "H", "Barrier",
+    {1}, "Measurement"["X"] -> 2, "RY"[\[Phi]] -> 2, SuperDagger["0"] -> 2
+}, "Parameters" -> {\[Theta], \[Phi]}];
+eraser["Diagram"]
+```
+
+Compute the conditional detection probabilities and plot how varying the eraser angle $\phi$ continuously restores or inverts the interference fringes:
+
+```wl
+probs = FullSimplify[eraser[]["ProbabilitiesList"], Element[{\[Theta], \[Phi]}, Reals]];
+Plot[
+    Evaluate[Table[First[probs] /. \[Phi] -> a, {a, {0, Pi/4, Pi/2, 3 Pi/2}}]],
+    {\[Theta], 0, 4 Pi},
+    PlotRange -> {0, 1},
+    AxesLabel -> {"\[Theta]", "P(0)"},
+    PlotLegends -> {
+        "\[Phi] = 0 (no erasure)",
+        "\[Phi] = \[Pi]/4",
+        "\[Phi] = \[Pi]/2 (fringes)",
+        "\[Phi] = 3\[Pi]/2 (anti-fringes)"
+    }
+]
+```
+
+---
+
+Implement a coherent controlled measurement using `"Copy"`, `"CSWAP"`, `"Trace"`, and post-selection on $\langle +|$: when the control qubit is $|0\rangle$ the target state $\rho$ passes through untouched, and when the control qubit is $|1\rangle$ it is dephased in the computational basis:
+
+```wl
+controlledMeasurement[ctrl_, state_] := QuantumCircuitOperator[{
+    ctrl, state -> 4, "Copy" -> 4 -> {4, 3}, "+" -> 2, "CSWAP",
+    "Trace" -> 2, SuperDagger["+"] -> 3, "Trace"
+}];
+SeedRandom[42];
+\[Rho] = QuantumState["RandomMixed"];
+controlledMeasurement["0", \[Rho]]["Diagram"]
+```
+
+Verify that control $|0\rangle$ leaves $\rho$ unchanged while control $|1\rangle$ removes its off-diagonal coherences and keeps its diagonal probabilities intact:
+
+```wl
+{
+    controlledMeasurement["0", \[Rho]][] == \[Rho],
+    MatrixForm[Normal[Chop[\[Rho]["DensityMatrix"]]]],
+    MatrixForm[Normal[Chop[controlledMeasurement["1", \[Rho]][]["DensityMatrix"]]]]
+}
+```
+
+---
+
+Use the Hadamard test to estimate $\operatorname{Re}\operatorname{Tr}(U)$ of a single-qubit unitary $U$ from ancilla measurement probabilities:
+
+```wl
+SeedRandom[42];
+U = QuantumOperator["RandomUnitary"];
+hadamardTest[b_] := QuantumCircuitOperator[{b -> 2, "H", "C"[U] -> {1, 2}, "H", {1}}];
+hadamardTest["0"]["Diagram"]
+```
+
+Compare the Hadamard-test estimate $2(p_0 + p_1 - 1)$ with $\operatorname{Re}\operatorname{Tr}(U)$:
+
+```wl
+p0 = hadamardTest["0"][]["ProbabilitiesList"][[1]];
+p1 = hadamardTest["1"][]["ProbabilitiesList"][[1]];
+{2 (p0 + p1 - 1), Re[Tr[U]]}
+```

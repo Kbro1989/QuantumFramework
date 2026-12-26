@@ -36,6 +36,9 @@ Get[FileNameJoin[{
 
 QECClearCache[];
 
+(* the noise a description stands for, as the calculations read it *)
+qecNoise = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`noiseRecord"];
+
 qecScope = "Wolfram`QuantumFramework`QEC`PackageScope`";
 qecDemMatching = Symbol[qecScope <> "demMatching"];
 qecDemRowKeys = Symbol[qecScope <> "demRowKeys"];
@@ -45,12 +48,12 @@ qecMatchingLookup = Symbol[qecScope <> "matchingLookup"];
 qecPauliVector = Symbol[qecScope <> "pauliVector"];
 qecPauliString = Symbol[qecScope <> "pauliString"];
 
-rep5 = QECCode["Repetition", 5];
-surface3 = QECCode["Surface", 3];
-bitFlip = QECNoiseModel["BitFlip", qecP];
-circuit500 = QECNoiseModel["Circuit", 1/500];
+rep5 = QECCode["Repetition"[5]];
+surface3 = QECCode["Surface"[3]];
+bitFlip = "BitFlip"[qecP];
+circuit500 = "Circuit"[1/500];
 
-surfaceDecoder = QECDecoder[surface3, QECNoiseModel["Depolarizing", 1/100], "Method" -> "Matching"];
+surfaceDecoder = QECDecoder[surface3, "Depolarizing"[1/100], "Method" -> "Matching"];
 surfaceModel = QECDetectorModel[surface3, circuit500, 3];
 
 (* Sample a detector model the way demSampledFailure does, decode with matching,
@@ -186,23 +189,23 @@ VerificationTest[
    ============================================================================ *)
 
 VerificationTest[
-    QECDecoder[QECCode["SteaneCode"], QECNoiseModel["Depolarizing", 1/100], "Method" -> "Matching"],
-    $Failed,
+    FailureQ[QECDecoder[QECCode["SteaneCode"], "Depolarizing"[1/100], "Method" -> "Matching"]],
+    True,
     {QECDecoder::notgraphlike},
     TestID -> "QEC-Matching-refuses-Steane-at-code-capacity"
 ]
 
 VerificationTest[
-    QECLogicalErrorRate[QECCode["SteaneCode"], QECNoiseModel["Circuit", 1/500], 1000, "Rounds" -> 2, "Decoder" -> "Matching"],
-    $Failed,
+    FailureQ[QECLogicalErrorRate[QECCode["SteaneCode"], "Circuit"[1/500], 1000, "Rounds" -> 2, "Decoder" -> "Matching"]],
+    True,
     {QECDecoder::notgraphlike},
     TestID -> "QEC-Matching-refuses-Steane-at-circuit-level"
 ]
 
 (* Its X's and Z's trip two checks each; its Y's trip three. *)
 VerificationTest[
-    QECDecoder[QECCode["5QubitCode"], QECNoiseModel["Depolarizing", 1/100], "Method" -> "Matching"],
-    $Failed,
+    FailureQ[QECDecoder[QECCode["5QubitCode"], "Depolarizing"[1/100], "Method" -> "Matching"]],
+    True,
     {QECDecoder::notgraphlike},
     TestID -> "QEC-Matching-refuses-the-5-qubit-code-for-its-Y"
 ]
@@ -217,10 +220,161 @@ VerificationTest[
 VerificationTest[
     BlockRandom[SeedRandom[13];
         Table[
-            Less @@ Table[QECLogicalErrorRate[QECCode["Surface", d], QECNoiseModel["BitFlip", p], 20000, "Decoder" -> "Matching"], {d, {5, 3}}],
+            Less @@ Table[QECLogicalErrorRate[QECCode["Surface"[d]], "BitFlip"[p], 20000, "Decoder" -> "Matching"], {d, {5, 3}}],
             {p, {1/25, 4/25}}
         ]
     ],
     {True, False},
     TestID -> "QEC-Matching-surface-codes-cross-under-bit-flips"
+]
+
+
+(* ============================================================================
+   One location, several outcomes
+   ============================================================================ *)
+
+(* The outcomes of one noise location are mutually exclusive, so the outcomes that
+   put the same flip on the same edge add: a depolarizing location's X and Y both
+   flip a Z readout, and their probabilities 1/100 + 1/100 make 1/50.  Only distinct
+   locations combine as independent flips, p + q - 2 p q.  In a Z experiment the
+   bit-flip model below and the depolarizing one assign the same probability to
+   every location, detector pattern and logical flip, so their matching graphs,
+   decisions and failure rates must agree. *)
+qecMatchingFromMechanisms = Symbol[qecScope <> "matchingFromMechanisms"];
+qecZModels = QECDetectorModel[QECCode["BitFlipCode"], #, 2, "Basis" -> "Z"] & /@ {
+    qecNoise[{"BitFlip"[1/50], "MeasurementError" -> 199/10000}],
+    qecNoise[{"Depolarizing"[3/100], "MeasurementError" -> 199/10000}]};
+qecEdgeProbabilities[dem_Association] := #["Probability"] & /@ qecDemMatching[dem]["Edges"];
+
+VerificationTest[
+    qecDemMatching[First[Last[qecZModels]]]["Edges"][{1, 7}]["Probability"],
+    0.02,
+    SameTest -> (Abs[#1 - #2] < 10^-12 &),
+    TestID -> "QEC-08-exclusive-outcomes-add"
+]
+
+VerificationTest[
+    SameQ @@ (qecEdgeProbabilities[First[#]] & /@ qecZModels) || Max[Abs[Subtract @@ (Values[KeySort[qecEdgeProbabilities[First[#]]]] & /@ qecZModels)]] < 10^-12,
+    True,
+    TestID -> "QEC-08-equivalent-models-same-graph"
+]
+
+VerificationTest[
+    {SameQ @@ (QECDecoder[#, "Method" -> "Matching"][{1, 0, 0, 1, 0, 0}] & /@ qecZModels),
+     Abs[Subtract @@ (QECLogicalErrorRate[QECCode["BitFlipCode"], #, "Rounds" -> 2, "Basis" -> "Z", "Decoder" -> "Matching"] & /@
+        {qecNoise[{"BitFlip"[1/50], "MeasurementError" -> 199/10000}], qecNoise[{"Depolarizing"[3/100], "MeasurementError" -> 199/10000}]})] < 10^-12},
+    {True, True},
+    TestID -> "QEC-08-equivalent-models-same-decisions-and-rate"
+]
+
+(* The control: the same two outcomes at two independent locations combine as
+   independent flips, 1/100 + 1/100 - 2/100^2. *)
+VerificationTest[
+    qecDemMatching[Join[First[Last[qecZModels]], <|"Locations" -> Range[Length[First[Last[qecZModels]]["Locations"]]]|>]]["Edges"][{1, 7}]["Probability"],
+    0.0198,
+    SameTest -> (Abs[#1 - #2] < 10^-12 &),
+    TestID -> "QEC-08-independent-locations-combine-by-parity"
+]
+
+(* Reordering the rows describes the same noise and gives the same graph. *)
+VerificationTest[
+    With[{dem = First[Last[qecZModels]]},
+        With[{perm = BlockRandom[SeedRandom[7]; RandomSample[Range[Length[dem["Locations"]]]]]},
+            Max[Abs[Values[KeySort[qecEdgeProbabilities[dem]]] - Values[KeySort[qecEdgeProbabilities[
+                Join[dem, AssociationMap[dem[#][[perm]] &, {"DetectorMatrix", "ObservableMatrix", "HeraldMatrix", "Probabilities", "Locations"}]]]]]]]
+        ]
+    ] < 10^-12,
+    True,
+    TestID -> "QEC-08-row-order-does-not-matter"
+]
+
+VerificationTest[
+    With[{dem = First[Last[qecZModels]]},
+        With[{split = Join[dem, <|
+                "DetectorMatrix" -> Append[dem["DetectorMatrix"], First[dem["DetectorMatrix"]]],
+                "ObservableMatrix" -> Append[dem["ObservableMatrix"], First[dem["ObservableMatrix"]]],
+                "HeraldMatrix" -> Append[dem["HeraldMatrix"], First[dem["HeraldMatrix"]]],
+                "Probabilities" -> Append[ReplacePart[dem["Probabilities"], 1 -> First[dem["Probabilities"]]/2], First[dem["Probabilities"]]/2],
+                "Locations" -> Append[dem["Locations"], First[dem["Locations"]]]|>]},
+            Max[Abs[Values[KeySort[qecEdgeProbabilities[dem]]] - Values[KeySort[qecEdgeProbabilities[split]]]]]
+        ]
+    ] < 10^-12,
+    True,
+    TestID -> "QEC-08-split-outcome-does-not-matter"
+]
+
+(* Read in both bases, the X part of each fault goes to the Z-check edges.  On the
+   bit-flip code every check is a Z check, so the edges are those of the Z
+   experiment, X and Y of one location still adding. *)
+VerificationTest[
+    With[{both = First[QECDetectorModel[QECCode["BitFlipCode"], {"Depolarizing"[3/100], "MeasurementError" -> 199/10000}, 2]]},
+        qecDemMatching[both]["Edges"][{1, 7}]["Probability"]
+    ],
+    0.02,
+    SameTest -> (Abs[#1 - #2] < 10^-12 &),
+    TestID -> "QEC-08-both-bases-keep-exclusive-outcomes"
+]
+
+(* A fault that lights three detectors is split into graph edges.  Its outcome and
+   another outcome of the same location on one of those edges are exclusive, so
+   their probabilities add there; at a separate location they combine by parity. *)
+VerificationTest[
+    With[{graph = qecMatchingFromMechanisms[3, #]["Edges"] &},
+        {graph[{{{1, 2}, 0, 1/10, 0, "a", 1}, {{3}, 0, 1/10, 0, "b", 2}, {{1, 2, 3}, 0, 1/20, 0, "a", 3}}][{1, 2}]["Probability"],
+         graph[{{{1, 2}, 0, 1/10, 0, "a", 1}, {{3}, 0, 1/10, 0, "b", 2}, {{1, 2, 3}, 0, 1/20, 0, "c", 3}}][{1, 2}]["Probability"]}
+    ],
+    {3/20, 1/10 + 1/20 - 2/200},
+    SameTest -> (Max[Abs[#1 - #2]] < 10^-15 &),
+    TestID -> "QEC-08-correlated-fault-joins-its-location"
+]
+
+
+(* Two independent flips of one measured qubit, each with probability r, leave it flipped with
+   probability u = 2 r (1 - r), and the edge weighs Log[(1 - u)/u], for r near zero or one. *)
+VerificationTest[
+    Function[r, With[
+        {stim = "R 0\nX_ERROR(0.1) 0\nX_ERROR(0.1) 0\nM 0\nDETECTOR rec[-1]\nOBSERVABLE_INCLUDE(0) rec[-1]", u = 2 r (1 - r)},
+        Abs[First[PropertyValue[QECDecoder[QECCircuit[stim, 1/10 -> r]["DetectorModel"], "Method" -> "Matching"]["Graph"], EdgeWeight]] - N[Log[(1 - u)/u]]] < 10^-10
+    ]] /@ {1/10, 10^-20, 1 - 10^-20},
+    {True, True, True},
+    TestID -> "QEC-Matching-weight-of-two-independent-flips"
+]
+
+(* A rate that is no probability at the reference point is refused on an imported circuit too. *)
+VerificationTest[
+    First[QECCircuit["R 0\nX_ERROR(0.1) 0\nM 0\nDETECTOR rec[-1]\nOBSERVABLE_INCLUDE(0) rec[-1]", 1/10 -> -qecT]["DetectorModel"]["LogicalErrorRate", #]] & /@
+        {"Matching", "MaximumLikelihood"},
+    {"refrate", "refrate"},
+    {QECLogicalErrorRate::refrate, QECLogicalErrorRate::refrate},
+    TestID -> "QEC-Matching-impossible-reference-of-an-imported-circuit"
+]
+
+
+(* The two outcomes of one edge have probabilities 3/100 and 3/100 + 3/10^18: the larger one
+   decides the correction, so that IZ is put right and XI is not. *)
+VerificationTest[
+    With[{c = QECCode[{"ZX"}]},
+        {d = QECDecoder[c, <|"X" -> 1/100, "Y" -> 1/50, "Z" -> 1/100 + 3/10^18|>, "Method" -> "Matching"]},
+        {d[{1}], QECLogicalErrorRate[c, "PhaseFlip"[1/2], "Decoder" -> d]}],
+    {"IZ", 1/2},
+    TestID -> "QEC-Matching-the-larger-probability-to-the-last-digit"
+]
+
+
+(* A Y error that never happens, written 0 or 0., leaves Z the likelier error. *)
+VerificationTest[
+    QECDecoder[QECCode[{"ZX"}], <|"X" -> 1/100, "Y" -> #, "Z" -> 1/100 + 10^-20|>, "Method" -> "Matching"][{1}] & /@ {0, 0.},
+    {"IZ", "IZ"},
+    TestID -> "QEC-Matching-a-decimal-zero-hides-nothing"
+]
+
+
+(* X and Y spoil a Z readout, Y and Z an X readout: the weight of an edge is the log odds of
+   that error on one qubit, 3 p against 5 p here. *)
+VerificationTest[
+    With[{n = <|"X" -> 1/100, "Y" -> 2/100, "Z" -> 3/100|>},
+        Union[Round[PropertyValue[QECDecoder[QECCode[#], n, "Method" -> "Matching"]["Graph"], EdgeWeight], 10.^-8]] & /@ {"BitFlipCode", "PhaseFlipCode"}],
+    {{Log[97/3]}, {Log[95/5]}},
+    SameTest -> (Max[Abs[#1 - #2]] < 10^-7 &),
+    TestID -> "QEC-Matching-the-error-that-spoils-the-readout"
 ]

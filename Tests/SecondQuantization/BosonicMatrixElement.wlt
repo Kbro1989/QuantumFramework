@@ -159,13 +159,12 @@ VerificationTest[
     TestID -> "BME-Exp-MixedDisentangles"
 ]
 
-(* The payoff: a squeeze written as its disentangled product of wings agrees with the
-   closed form the SqueezeOperator clause gives for the same operator. *)
+(* The payoff: a squeeze written as its disentangled product of wings gives the
+   squeezed-vacuum amplitude <2|S(r)|0> = -Tanh[r]/Sqrt[2 Cosh[r]]. *)
 VerificationTest[
     With[{sd = BosonicExpOrder[
             Exp[(Conjugate[\[Xi]] av ** av - \[Xi] adv ** adv)/2], $v, Assumptions -> \[Xi] > 0] /. \[Xi] -> 0.4},
-        Chop[BosonicMatrixElement[{2, 0}, Evaluate[sd], $v] -
-             BosonicMatrixElement[{2, 0}, SqueezeOperator[0.4]]]],
+        Chop[BosonicMatrixElement[{2, 0}, Evaluate[sd], $v] + Tanh[0.4]/Sqrt[2 Cosh[0.4]]]],
     0,
     TestID -> "BME-Exp-SqueezeMatchesNamed"
 ]
@@ -392,7 +391,7 @@ VerificationTest[
 VerificationTest[
     {BosonicMatrixElement[{{m}, {n}}, adv ** av, $v],
      BosonicMatrixElement[{{2}, {0}}, Exp[z adv], $v],
-     BosonicMatrixElement[{{1}, {0}}, DisplacementOperator[\[Alpha]]],
+     BosonicMatrixElement[{{1}, {0}}, DisplacementOperator[\[Alpha], Infinity, $v], $v],
      BosonicMatrixElement[{m, n}, bd1 ** b1, {{bd1}, {b1}}],
      BosonicMatrixElement[{2, 0}, Exp[z bd1], {{bd1}, {b1}}]},
     {Sqrt[m] Sqrt[n] KroneckerDelta[m - 1, n - 1], z^2/Sqrt[2], \[Alpha] E^(-Conjugate[\[Alpha]] \[Alpha]/2),
@@ -400,16 +399,16 @@ VerificationTest[
     TestID -> "BME-Modes-OneModeSpellings"
 ]
 
-(* The closed forms of D and S take a symbolic Fock index when m - n is a number: <n|D(g)|n> is
-   e^(-|g|^2/2) L_n(|g|^2), odd differences of S vanish, <2m|S|0> is the squeezed-vacuum amplitude,
-   and <n + 2|S|n> at n = 0, ..., 3 is the integer element. *)
+(* D and S in the ladder operators take a symbolic Fock index: <n|D(g)|n> is e^(-|g|^2/2) L_n(|g|^2),
+   odd differences of S vanish, <2m|S|0> is the squeezed-vacuum amplitude, and <n + 2|S|n> at
+   n = 0, ..., 3 is the integer element. *)
 VerificationTest[
-    {
-        BosonicMatrixElement[{n, n}, DisplacementOperator[g]] - E^(-g Conjugate[g]/2) LaguerreL[n, g Conjugate[g]],
-        BosonicMatrixElement[{n + 1, n}, SqueezeOperator[{r, th}]],
-        Simplify[BosonicMatrixElement[{2 m, 0}, SqueezeOperator[{r, th}]] - Sqrt[(2 m)! Sech[r]] (-E^(I th) Tanh[r])^m/(2^m m!), m \[Element] Integers && m >= 0],
-        Table[Simplify[FunctionExpand[BosonicMatrixElement[{n + 2, n}, SqueezeOperator[{r, th}]] /. n -> j] - BosonicMatrixElement[{j + 2, j}, SqueezeOperator[{r, th}]]], {j, 0, 3}]
-    },
+    With[{dg = DisplacementOperator[g, Infinity, $v], s = SqueezeOperator[{r, th}, Infinity, $v]}, {
+        BosonicMatrixElement[{n, n}, dg, $v] - E^(-g Conjugate[g]/2) LaguerreL[n, g Conjugate[g]],
+        BosonicMatrixElement[{n + 1, n}, s, $v, Assumptions -> r > 0],
+        Simplify[BosonicMatrixElement[{2 m, 0}, s, $v, Assumptions -> r > 0] - Sqrt[(2 m)! Sech[r]] (-E^(I th) Tanh[r])^m/(2^m m!), m \[Element] Integers && m >= 0],
+        Table[Simplify[FunctionExpand[BosonicMatrixElement[{n + 2, n}, s, $v, Assumptions -> r > 0] /. n -> j] - BosonicMatrixElement[{j + 2, j}, s, $v, Assumptions -> r > 0], r > 0], {j, 0, 3}]
+    }],
     {0, 0, 0, {0, 0, 0, 0}},
     TestID -> "BME-SymbolicIndexClosedForms"
 ]
@@ -417,14 +416,56 @@ VerificationTest[
 (* Symbolic Fock indices are nonnegative integers, so a branch whose sign of m - n is impossible is
    dropped: <0|D|n> and <m|S|0> keep one branch, while a fully symbolic <m|S|n> keeps both. *)
 VerificationTest[
-    {
-        BosonicMatrixElement[{0, n}, DisplacementOperator[g]] - (-Conjugate[g])^n E^(-g Conjugate[g]/2)/Sqrt[n!],
-        Length[First[BosonicMatrixElement[{m, 0}, SqueezeOperator[{r, th}]]]],
-        Length[First[BosonicMatrixElement[{0, n}, SqueezeOperator[{r, th}]]]],
-        Length[First[BosonicMatrixElement[{m, n}, SqueezeOperator[{r, th}]]]]
-    },
+    With[{s = SqueezeOperator[{r, th}, Infinity, $v]}, {
+        BosonicMatrixElement[{0, n}, DisplacementOperator[g, Infinity, $v], $v] - (-Conjugate[g])^n E^(-g Conjugate[g]/2)/Sqrt[n!],
+        Length[First[BosonicMatrixElement[{m, 0}, s, $v]]],
+        Length[First[BosonicMatrixElement[{0, n}, s, $v]]],
+        Length[First[BosonicMatrixElement[{m, n}, s, $v]]]
+    }],
     {0, 1, 1, 2},
     TestID -> "BME-SymbolicIndexNonNegative"
+]
+
+(* A ladder operator beside D keeps the symbolic index closed: the photon-added coherent element
+   <m|a^dagger D(al)|n> agrees with the integer route for m, n = 0, 1, 2. *)
+VerificationTest[
+    With[{op = adv ** DisplacementOperator[\[Alpha], Infinity, $v]},
+        With[{s = BosonicMatrixElement[{m, n}, op, $v]},
+            Union[Flatten[Table[Simplify[(s /. {m -> i, n -> j}) - BosonicMatrixElement[{i, j}, op, $v]], {i, 0, 2}, {j, 0, 2}]]]]],
+    {0},
+    TestID -> "BME-SymbolicIndexPhotonAdded"
+]
+
+(* A ladder operator on the far side of a squeeze's quadratic wing moves through it, a e^(x ad^2) = e^(x ad^2) (a + 2 x ad):
+   <1|a S(r)|0> = -Sinh[r] Sech[r]^(3/2) and <1|S(r) ad|0> = Sech[r]^(3/2). *)
+VerificationTest[
+    With[{s = SqueezeOperator[{r, 0}, Infinity, $v]},
+        Simplify[{BosonicMatrixElement[{1, 0}, av ** s, $v, Assumptions -> r > 0] + Sinh[r] Sech[r]^(3/2),
+                  BosonicMatrixElement[{1, 0}, s ** adv, $v, Assumptions -> r > 0] - Sech[r]^(3/2)}, r > 0]],
+    {0, 0},
+    TestID -> "BME-LadderPastQuadraticWing"
+]
+
+(* Ladder operators on both sides of a function of N pass it, a f(N) = f(N + 1) a and f(N) ad = ad f(N + 1):
+   <k|a x^N ad|k> = (k + 1) x^(k + 1), and <0|a S(r) ad|0> = <1|S(r)|1> = Sech[r]^(3/2). *)
+VerificationTest[
+    {
+        Table[BosonicMatrixElement[{k, k}, av ** x^(adv ** av) ** adv, $v] - (k + 1) x^(k + 1), {k, 0, 3}],
+        Simplify[BosonicMatrixElement[{0, 0}, av ** SqueezeOperator[{r, 0}, Infinity, $v] ** adv, $v, Assumptions -> r > 0] - Sech[r]^(3/2), r > 0]
+    },
+    {{0, 0, 0, 0}, 0},
+    TestID -> "BME-LadderBothSidesOfNumberMiddle"
+]
+
+(* A conjugated ladder operator is not the polynomial a, though the exponentials cancel once commuted:
+   e^(c N) a e^(-c N) = e^(-c) a and Kerr e^(c N^2) a e^(-c N^2) = e^(-c (2N + 1)) a. *)
+VerificationTest[
+    {
+        BosonicMatrixElement[{0, 1}, Exp[c adv ** av] ** av ** Exp[-c adv ** av], $v],
+        BosonicMatrixElement[{2, 3}, Exp[c GeneralizedPower[NonCommutativeMultiply, adv ** av, 2]] ** av ** Exp[-c GeneralizedPower[NonCommutativeMultiply, adv ** av, 2]], $v]
+    },
+    {E^-c, Sqrt[3] E^(-5 c)},
+    TestID -> "BME-ConjugatedLadderNotPolynomial"
 ]
 
 (* An exponential in one mode of several: the other mode contributes its overlap. *)
@@ -443,7 +484,7 @@ VerificationTest[
         {BosonicMatrixElement[{{1, 0, n}, {1, 0, n}}, u, v3],
          BosonicMatrixElement[{{0, 1, n}, {0, 1, n}}, u, v3],
          BosonicMatrixElement[{{1, 0, n}, {0, 1, n}}, u, v3],
-         BosonicMatrixElement[{{2, 3}, {2, 3}}, bd1 ** b1 ** bd2 ** b2 + (bd1 ** b1)^2 Exp[c bd2 ** b2], {{bd1, bd2}, {b1, b2}}]}
+         BosonicMatrixElement[{{2, 3}, {2, 3}}, bd1 ** b1 ** bd2 ** b2 + GeneralizedPower[NonCommutativeMultiply, bd1 ** b1, 2] ** Exp[c bd2 ** b2], {{bd1, bd2}, {b1, b2}}]}
     ],
     {E^(-I chi (1 + n) t), E^(I chi n t), 0, 6 + 4 E^(3 c)},
     TestID -> "BME-Modes-NumberFunctionDiagonal"
@@ -643,6 +684,63 @@ VerificationTest[
     },
     {ConstantArray[0, {4, 4}], ConstantArray[0, {4, 4}], 0, {0, 0, 0}},
     TestID -> "BME-LadderBesideNumberFunction"
+]
+
+(* anti-normal forms are read through their normal order: the thermal state from its P function has the
+   Bose-Einstein diagonal nb^n/(1 + nb)^(n + 1); x^N AN[e^(d a a^dagger)] has x^n (1 - d)^-(n + 1), the series
+   Sum d^k (n + 1)_k / k!; with two modes AN[e^(k + d1 M1 + d2 M2)] has e^k (1 - d1)^-(n1 + 1) (1 - d2)^-(n2 + 1) *)
+VerificationTest[
+    {
+        Simplify[Table[BosonicMatrixElement[{n, n}, AntinormalOrdered[Exp[-av ** adv/nb]/nb, $v], $v] - nb^n/(1 + nb)^(n + 1), {n, 0, 3}], nb > 0],
+        Simplify[Table[BosonicMatrixElement[{n, n}, x^(adv ** av) ** AntinormalOrdered[Exp[d av ** adv], $v], $v] - x^n (1 - d)^-(n + 1), {n, 0, 3}]],
+        Simplify[Table[BosonicMatrixElement[{{n1, n2}, {n1, n2}}, AntinormalOrdered[Exp[k + d1 b1 ** bd1 + d2 b2 ** bd2], {{bd1, bd2}, {b1, b2}}], {{bd1, bd2}, {b1, b2}}] -
+            E^k (1 - d1)^-(n1 + 1) (1 - d2)^-(n2 + 1), {n1, 0, 2}, {n2, 0, 2}]]
+    },
+    {ConstantArray[0, 4], ConstantArray[0, 4], ConstantArray[0, {3, 3}]},
+    TestID -> "BME-AntinormalForms"
+]
+
+EndTestSection[]
+
+BeginTestSection["BosonicMatrixElement - position basis"]
+
+(* the position kernel of e^(-tau N) is the Mehler kernel with q = e^-tau *)
+VerificationTest[
+    With[{q = E^-tau, as = tau > 0 && Element[{x, y}, Reals]},
+        FullSimplify[BosonicMatrixElement[{x, y}, Exp[-tau adv ** av], $v, "Basis" -> "Position", Assumptions -> as] /
+            ((Pi (1 - q^2))^(-1/2) Exp[-((1 + q^2) (x^2 + y^2) - 4 q x y)/(2 (1 - q^2))]), as]
+    ],
+    1,
+    TestID -> "BME-Position-Mehler"
+]
+
+(* the oscillator e^(-tau (N + 1/2)) has the kernel (2 Pi Sinh[tau])^(-1/2) e^(-(x^2 + y^2)/(2 Tanh[tau]) + x y/Sinh[tau]) *)
+VerificationTest[
+    With[{as = tau > 0 && Element[{x, y}, Reals]},
+        FullSimplify[BosonicMatrixElement[{x, y}, Exp[-tau (adv ** av + 1/2)], $v, "Basis" -> "Position", Assumptions -> as] /
+            ((2 Pi Sinh[tau])^(-1/2) Exp[-(x^2 + y^2)/(2 Tanh[tau]) + x y/Sinh[tau]]), as]
+    ],
+    1,
+    TestID -> "BME-Position-Oscillator"
+]
+
+(* modes that do not mix give a product of one-mode kernels *)
+VerificationTest[
+    With[{v2 = {{bd1, bd2}, {b1, b2}}, mehler = (Pi (1 - #3^2))^(-1/2) Exp[-((1 + #3^2) (#1^2 + #2^2) - 4 #3 #1 #2)/(2 (1 - #3^2))] &,
+            as = tau > 0 && tau2 > 0 && Element[{x1, x2, y1, y2}, Reals]},
+        FullSimplify[BosonicMatrixElement[{{x1, x2}, {y1, y2}}, Exp[-tau bd1 ** b1 - tau2 bd2 ** b2], v2, "Basis" -> "Position", Assumptions -> as] /
+            (mehler[x1, y1, E^-tau] mehler[x2, y2, E^-tau2]), as]
+    ],
+    1,
+    TestID -> "BME-Position-TwoModes"
+]
+
+(* the identity has the kernel DiracDelta[x - y]: no closed form, so a message and $Failed *)
+VerificationTest[
+    BosonicMatrixElement[{x, y}, 1 + 0 adv ** av, $v, "Basis" -> "Position"],
+    $Failed,
+    {BosonicExpOrder::sing, BosonicMatrixElement::pos},
+    TestID -> "BME-Position-Delta"
 ]
 
 EndTestSection[]

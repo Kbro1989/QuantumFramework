@@ -38,7 +38,9 @@ qecScope = "Wolfram`QuantumFramework`QEC`PackageScope`";
 
 qecExtraction = Symbol[qecScope <> "codeExtraction"];
 qecSyndromes  = Symbol[qecScope <> "recordSyndromes"];
-qecFaultEffect = Symbol[qecScope <> "faultEffect"];
+(* what one set of faults does *)
+qecFaultEffect[a_, instr_, nq_, m_, rounds_, faults_, blocks_ : Automatic] := First @
+    Symbol[qecScope <> "faultEffectsBatch"][a, instr, nq, m, rounds, {faults}, Replace[blocks, Automatic :> ConstantArray[1, m]]];
 qecCodeData   = Symbol[qecScope <> "codeData"];
 qecPaulis     = Symbol[qecScope <> "$oneQubitPaulis"];
 qecModes      = Symbol[qecScope <> "$codeExtractions"];
@@ -96,9 +98,9 @@ VerificationTest[
    the new vocabulary: one ancilla per check, one record bit per check. *)
 VerificationTest[
     With[{ex = qecExtraction[qecCodeData[bitFlip], 1, "BareAncilla"]},
-        {ex["Qubits"], ex["BlockSizes"], ex["Instructions"] === bitFlip["SyndromeCircuit"]["Instructions"]}
+        {ex["Qubits"], ex["BlockSizes"], ex["Instructions"]}
     ],
-    {5, {1, 1}, True},
+    {5, {1, 1}, {{"R", 4}, {"CNOT", 1, 4}, {"CNOT", 2, 4}, {"M", 4}, {"R", 5}, {"CNOT", 2, 5}, {"CNOT", 3, 5}, {"M", 5}}},
     TestID -> "QEC-Extraction-bare-ancilla-is-the-old-circuit"
 ]
 
@@ -175,10 +177,10 @@ VerificationTest[
 (* The default is the bare ancilla, so every number the package produced before
    this option existed is unchanged. *)
 VerificationTest[
-    {QECDetectorModel[bitFlip, QECNoiseModel["Circuit", 1/1000], 1]["Extraction"],
-     QECDetectorModel[bitFlip, QECNoiseModel["Circuit", 1/1000], 1]["Faults"],
+    {QECDetectorModel[bitFlip, "Circuit"[1/1000], 1]["Extraction"],
+     QECDetectorModel[bitFlip, "Circuit"[1/1000], 1]["Faults"],
      Normal @ Series[
-         QECLogicalErrorRate[bitFlip, QECNoiseModel["Circuit", p], "Rounds" -> 1],
+         QECLogicalErrorRate[bitFlip, "Circuit"[p], "Rounds" -> 1],
          {p, 0, 1}]},
     {"BareAncilla", 60, 32 p / 15},
     TestID -> "QEC-Extraction-defaults-to-the-bare-ancilla"
@@ -188,7 +190,7 @@ VerificationTest[
    accepted and ignored rather than refused, so a sweep across levels need not
    strip it. *)
 VerificationTest[
-    Expand @ QECLogicalErrorRate[bitFlip, QECNoiseModel["BitFlip", p], "Extraction" -> "Transversal"],
+    Expand @ QECLogicalErrorRate[bitFlip, "BitFlip"[p], "Extraction" -> "Transversal"],
     3 p^2 - 2 p^3,
     TestID -> "QEC-Extraction-code-capacity-ignores-it"
 ]
@@ -203,8 +205,8 @@ VerificationTest[
    at 29p/5 rather than p^2.  Transversal: 624 faults, more than twice the
    locations, onto 72 signatures of which only 4 conflict. *)
 VerificationTest[
-    {qecAmbiguity[QECDetectorModel[five, QECNoiseModel["Circuit", 1/1000], 1]],
-     qecAmbiguity[QECDetectorModel[five, QECNoiseModel["Circuit", 1/1000], 1,
+    {qecAmbiguity[QECDetectorModel[five, "Circuit"[1/1000], 1]],
+     qecAmbiguity[QECDetectorModel[five, "Circuit"[1/1000], 1,
          "Extraction" -> "Transversal"]]},
     {{288, 71, 29}, {624, 72, 4}},
     TestID -> "QEC-Extraction-ambiguous-signatures-collapse"
@@ -216,11 +218,11 @@ VerificationTest[
    there to catch.  Condition on the checks ACCEPTING, which is the only case the
    experiment keeps, and no single fault is ambiguous at all.
 
-   This is the same conditional statement QECPauliMeasurement makes about its
+   This is the same conditional statement the Pauli measurement makes about its
    residual data weight, and it has to be made on both sides or not at all. *)
 VerificationTest[
     Module[{dem, d, o, h, keep, g},
-        dem = QECDetectorModel[five, QECNoiseModel["Circuit", 1/1000], 1,
+        dem = QECDetectorModel[five, "Circuit"[1/1000], 1,
             "Extraction" -> "Transversal"];
         d = dem["DetectorMatrix"]; o = dem["ObservableMatrix"]; h = dem["HeraldMatrix"];
         keep = Select[Range[Length[d]], Total[h[[#]]] === 0 &];
@@ -239,9 +241,9 @@ VerificationTest[
    rows, and the bare-ancilla path -- which has no heralds -- is untouched. *)
 VerificationTest[
     Module[{demT, demB},
-        demT = First[QECDetectorModel[five, QECNoiseModel["Circuit", 1/1000], 1,
+        demT = First[QECDetectorModel[five, "Circuit"[1/1000], 1,
             "Extraction" -> "Transversal"]];
-        demB = First[QECDetectorModel[five, QECNoiseModel["Circuit", 1/1000], 1]];
+        demB = First[QECDetectorModel[five, "Circuit"[1/1000], 1]];
         {demT["Heralds"] > 0, demB["Heralds"] === 0}
     ],
     {True, True},
@@ -264,9 +266,9 @@ VerificationTest[
    apart and the exponent read off.  Two is what a distance-three code owes. *)
 VerificationTest[
     Module[{r1, r2, exponent},
-        r1 = QECLogicalErrorRate[five, QECNoiseModel["Circuit", 1/1000], "Rounds" -> 1,
+        r1 = QECLogicalErrorRate[five, "Circuit"[1/1000], "Rounds" -> 1,
             "Extraction" -> "Transversal"];
-        r2 = QECLogicalErrorRate[five, QECNoiseModel["Circuit", 1/2000], "Rounds" -> 1,
+        r2 = QECLogicalErrorRate[five, "Circuit"[1/2000], "Rounds" -> 1,
             "Extraction" -> "Transversal"];
         exponent = N[Log[r1 / r2] / Log[2]];
         1.9 < exponent < 2.1
@@ -275,16 +277,14 @@ VerificationTest[
     TestID -> "QEC-Extraction-restores-the-p-squared"
 ]
 
-(* Against the same code with the bare ancilla, whose exponent is one. *)
+(* Against the same code with the bare ancilla, whose exponent is one: the rate
+   starts at order p, exactly.  The coefficient is the weight of the hook faults
+   that share their detector pattern with a heavier single fault of another flip,
+   which no decoder can tell apart; a two-point slope at p = 1/1000 still carries
+   enough of the p^2 term to read above one, so the order is read off the series. *)
 VerificationTest[
-    Module[{exponent},
-        exponent = N @ Log[
-            QECLogicalErrorRate[five, QECNoiseModel["Circuit", 1/1000], "Rounds" -> 1] /
-            QECLogicalErrorRate[five, QECNoiseModel["Circuit", 1/2000], "Rounds" -> 1]
-        ] / Log[2];
-        0.9 < exponent < 1.1
-    ],
-    True,
+    Normal @ Series[QECLogicalErrorRate[five, "Circuit"[qecP], "Rounds" -> 1], {qecP, 0, 1}],
+    8 qecP / 3,
     TestID -> "QEC-Extraction-the-bare-ancilla-exponent-is-one"
 ]
 
@@ -294,16 +294,50 @@ VerificationTest[
    ============================================================================ *)
 
 VerificationTest[
-    QECDetectorModel[bitFlip, QECNoiseModel["Circuit", 1/1000], 1, "Extraction" -> "Shor"],
-    $Failed,
-    {QECDetectorModel::extraction},
+    FailureQ[QECDetectorModel[bitFlip, "Circuit"[1/1000], 1, "Extraction" -> "Shor"]],
+    True,
+    {QECCircuit::extraction},
     TestID -> "QEC-Extraction-an-unknown-extraction-is-refused"
 ]
 
 VerificationTest[
-    QECLogicalErrorRate[bitFlip, QECNoiseModel["Circuit", 1/1000], "Rounds" -> 1,
-        "Extraction" -> "Knill"],
-    $Failed,
-    {QECDetectorModel::extraction},
+    FailureQ[QECLogicalErrorRate[bitFlip, "Circuit"[1/1000], "Rounds" -> 1,
+        "Extraction" -> "Knill"]],
+    True,
+    {QECCircuit::extraction},
     TestID -> "QEC-Extraction-the-rate-refuses-it-too"
+]
+
+
+(* ============================================================================
+   The reference value of a signed check
+   ============================================================================ *)
+
+(* A codeword of the group <-ZZI, IZZ> has ZZI = -1, so a perfect measurement of that check
+   reads 1.  The bits come from the projector on the code space; with them taken out, the
+   noiseless record is the zero syndrome, whatever number of bits a check is read from, and
+   fires no detector. *)
+VerificationTest[
+    With[{scope = Symbol[qecScope <> #] &, zz = KroneckerProduct[PauliMatrix[3], PauliMatrix[3]], one = IdentityMatrix[2], a = First[QECCode[{"-ZZI", "IZZ"}]]},
+        {checks = {KroneckerProduct[zz, one], KroneckerProduct[one, zz]}},
+        {projector = (IdentityMatrix[8] - First[checks]) . (IdentityMatrix[8] + Last[checks]) / 4},
+        {read = (1 - Tr[projector . #] / Tr[projector]) / 2 & /@ checks, reference = scope["referenceSyndrome"][a]},
+        {syndromes = qecSyndromes[Join[read, read], {1, 1}, 2, reference]},
+        {
+            read, reference, syndromes,
+            scope["recordDetectors"][syndromes, {0, 0}, 2, 2],
+            qecSyndromes[{0, 1, 1, 1}, {2, 2}, 1, reference],
+            qecSyndromes[{1, 1, 1, 1}, {2, 2}, 1, reference]
+        }
+    ],
+    {{1, 0}, {1, 0}, {0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0}, {1, 0}},
+    TestID -> "QEC-Extraction-signed-check-reads-one-without-noise"
+]
+
+(* A minus sign moves the code space and changes neither what a fault does nor any rate. *)
+VerificationTest[
+    With[{plus = QECDetectorModel[QECCode[{"ZZI", "IZZ"}], "Circuit"[qecP], 2], minus = QECDetectorModel[QECCode[{"-ZZI", "IZZ"}], "Circuit"[qecP], 2]},
+        (plus[#] === minus[#]) & /@ {"DetectorMatrix", "ObservableMatrix", "Probabilities", "Locations"}],
+    {True, True, True, True},
+    TestID -> "QEC-Extraction-sign-changes-no-fault-effect"
 ]

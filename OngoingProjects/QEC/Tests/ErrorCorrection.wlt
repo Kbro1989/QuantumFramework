@@ -43,7 +43,6 @@ qecCodeData   = Symbol[qecScope <> "codeData"];
 qecWires      = Symbol[qecScope <> "codeLogicalWires"];
 qecZeroInstr  = Symbol[qecScope <> "codeEncodedZeroInstructions"];
 qecPlusInstr  = Symbol[qecScope <> "codeEncodedPlusInstructions"];
-qecRegions    = Symbol[qecScope <> "steaneRegions"];
 qecOneQubit   = Symbol[qecScope <> "$circuitOneQubitOps"];
 qecTwoQubit   = Symbol[qecScope <> "$circuitTwoQubitOps"];
 
@@ -51,7 +50,7 @@ steane = QECCode["SteaneCode"];
 bitFlip = QECCode["BitFlipCode"];
 five = QECCode["5QubitCode"];
 
-ec = QECErrorCorrection[steane];
+ec = QECCircuit[steane, "SteaneCorrection"];
 
 (* Run a preparation as an actual stabilizer state, to check what it prepares. *)
 qecPrepared[instrs_, n_] := qecApply[PauliStabilizer[n], qecEngGates[instrs]]
@@ -147,16 +146,16 @@ VerificationTest[
 VerificationTest[
     {Take[ec["BitFlipInstructions"], -14],
      Take[ec["PhaseInstructions"], -21]},
-    {Join[Table[{"CNOT", q, q + 7}, {q, 7}], Table[{"M", q + 7}, {q, 7}]],
-     Join[Table[{"CNOT", q + 7, q}, {q, 7}], Table[{"H", q + 7}, {q, 7}],
-          Table[{"M", q + 7}, {q, 7}]]},
+    {Join[Table["CNOT" -> {q, q + 7}, {q, 7}], Table["Measurement" -> q + 7, {q, 7}]],
+     Join[Table["CNOT" -> {q + 7, q}, {q, 7}], Table["H" -> q + 7, {q, 7}],
+          Table["Measurement" -> q + 7, {q, 7}]]},
     TestID -> "QEC-EC-the-two-transversal-CNOTs-run-opposite-ways"
 ]
 
 (* The data-ancilla interaction is one CNOT per position and nothing else. *)
 VerificationTest[
-    {ec["TransversalQ"], QECErrorCorrection[bitFlip]["TransversalQ"],
-     QECErrorCorrection[steane, 7, "Order" -> "PhaseFirst"]["TransversalQ"]},
+    {ec["TransversalQ"], QECCircuit[bitFlip, "SteaneCorrection"]["TransversalQ"],
+     QECCircuit[steane, "SteaneCorrection"[7], "Order" -> "PhaseFirst"]["TransversalQ"]},
     {True, True, True},
     TestID -> "QEC-EC-data-ancilla-interaction-is-transversal"
 ]
@@ -189,8 +188,8 @@ VerificationTest[
    data error, for either order and either CSS code. *)
 VerificationTest[
     {ec["DataWeights"],
-     QECErrorCorrection[steane, 7, "Order" -> "PhaseFirst"]["DataWeights"],
-     QECErrorCorrection[bitFlip]["DataWeights"]},
+     QECCircuit[steane, "SteaneCorrection"[7], "Order" -> "PhaseFirst"]["DataWeights"],
+     QECCircuit[bitFlip, "SteaneCorrection"]["DataWeights"]},
     {{0, 1}, {0, 1}, {0, 1}},
     TestID -> "QEC-EC-additivity-one-fault-one-data-error"
 ]
@@ -199,7 +198,7 @@ VerificationTest[
    encoder, so a fault there does reach several data qubits.  This is the open
    assumption, measured rather than caveated. *)
 VerificationTest[
-    {Max[ec["PreparationDataWeights"]], Max[QECErrorCorrection[bitFlip]["PreparationDataWeights"]]},
+    {Max[ec["PreparationDataWeights"]], Max[QECCircuit[bitFlip, "SteaneCorrection"]["PreparationDataWeights"]]},
     {4, 3},
     TestID -> "QEC-EC-preparation-is-where-fault-tolerance-is-missing"
 ]
@@ -220,8 +219,8 @@ VerificationTest[
    Theorem 12.1's structure is complete. *)
 VerificationTest[
     With[{
-        m0 = QECPauliMeasurement[steane, First[steane["LogicalZ"]]],
-        m1 = QECPauliMeasurement[steane, First[steane["LogicalZ"]], "ErrorCorrection" -> "Steane"]
+        m0 = QECCircuit[steane, "PauliMeasurement"[First[steane["LogicalZ"]]]],
+        m1 = QECCircuit[steane, "PauliMeasurement"[First[steane["LogicalZ"]]], "ErrorCorrection" -> "Steane"]
     },
         {m0["MeasurementCorrectQ"], m1["MeasurementCorrectQ"],
          m0["Qubits"], m1["Qubits"], m1["DataWeights"]}
@@ -233,7 +232,7 @@ VerificationTest[
 (* The measurement inherits the sub-gadget's open assumption rather than hiding it
    behind that True. *)
 VerificationTest[
-    QECPauliMeasurement[steane, First[steane["LogicalZ"]], "ErrorCorrection" -> "Steane"]["OpenAssumptions"]
+    QECCircuit[steane, "PauliMeasurement"[First[steane["LogicalZ"]]], "ErrorCorrection" -> "Steane"]["OpenAssumptions"]
         === ec["OpenAssumptions"],
     True,
     TestID -> "QEC-EC-open-assumptions-are-inherited"
@@ -248,29 +247,74 @@ VerificationTest[
    property.  The five-qubit code is not CSS and is refused rather than silently
    producing a gadget that does not measure what it claims. *)
 VerificationTest[
-    QECErrorCorrection[five],
-    $Failed,
-    {QECErrorCorrection::css},
+    FailureQ[QECCircuit[five, "SteaneCorrection"]],
+    True,
+    {QECCircuit::steanecss},
     TestID -> "QEC-EC-needs-a-CSS-code"
 ]
 
 VerificationTest[
-    QECPauliMeasurement[five, "ZZZZZ", "ErrorCorrection" -> "Steane"],
-    $Failed,
-    {QECPauliMeasurement::eccss},
+    FailureQ[QECCircuit[five, "PauliMeasurement"["ZZZZZ"], "ErrorCorrection" -> "Steane"]],
+    True,
+    {QECCircuit::correctioncss},
     TestID -> "QEC-EC-the-measurement-refuses-a-non-CSS-code-too"
 ]
 
 VerificationTest[
-    QECErrorCorrection[steane, 7, "Order" -> "Sideways"],
-    $Failed,
-    {QECErrorCorrection::order},
+    FailureQ[QECCircuit[steane, "SteaneCorrection"[7], "Order" -> "Sideways"]],
+    True,
+    {QECCircuit::order},
     TestID -> "QEC-EC-order-must-name-a-half"
 ]
 
 VerificationTest[
-    ec["Nonsense"],
-    Missing["NotFound", "Nonsense"],
-    {QECErrorCorrection::noprop},
+    MatchQ[ec["Nonsense"], _[_]["Nonsense"]],
+    True,
+    {QECCircuit::undefprop},
     TestID -> "QEC-EC-unknown-property-is-refused"
+]
+
+(* ---- the signs of the code, with no faults at all ----
+
+   Pauli frames carry no signs, so these run the gadgets on stabilizer states.  Each code
+   is one with some generators at -1; the last has all of them. *)
+qecSteaneSigned[k_List] := QECCode[MapAt["-" <> # &, QECCode["SteaneCode"]["Generators"], List /@ k]];
+qecSignedCodes = {QECCode[{"-ZZ"}], QECCode[{"-ZZI", "-IZZ"}], QECCode[{"-XXI", "IXX"}],
+    qecSteaneSigned[{1}], qecSteaneSigned[{5}], qecSteaneSigned[Range[6]]};
+
+(* The generators and the logical Z of the data block, padded to nq qubits, in the state
+   the unitary part of a circuit leaves. *)
+qecSignedValues[code_, instr_, nq_] := With[
+    {state = Symbol[qecScope <> "applyGates"][PauliStabilizer[nq], Symbol[qecScope <> "instructionEngineGates"][instr]],
+     zbar = Symbol[qecScope <> "pauliString"][First[Symbol[qecScope <> "codeLogicalVectors"][First[code]]["Z"]]]},
+    state["Expectation", # <> StringRepeat["I", nq - code["Qubits"]]] & /@ Append[code["Generators"], zbar]
+]
+
+(* Both preparations of |0_L> leave every generator, sign included, and the logical Z at
+   +1. *)
+VerificationTest[
+    Table[
+        Union[qecSignedValues[code, Symbol[qecScope <> "encodedZeroPreparation"][First[code], mode, 0, code["Qubits"]], 2 code["Qubits"]]],
+        {code, qecSignedCodes}, {mode, {"Verified", "Encoder"}}],
+    ConstantArray[{{1}, {1}}, 6],
+    TestID -> "QEC-SteaneEC-preparation-keeps-the-signs-of-the-code"
+]
+
+(* Error correction with no faults leaves an encoded state alone: its ancillas are in the
+   code whose signs are all +1, whatever the signs of the data's code.  The bare encoder
+   uses one ancilla block twice, reset in between; here the second half has its own, since
+   the state is followed without measuring. *)
+VerificationTest[
+    Table[
+        With[{a = First[code], n = code["Qubits"]},
+            {pieces = Symbol[qecScope <> "steanePieces"][a, n, order, mode][[All, 2]]},
+            {gadget = Catenate @ If[mode === "Encoder",
+                Join[pieces[[;; 2]], Replace[pieces[[3 ;;]], q_Integer /; q > n :> q + n, {3}]],
+                pieces]},
+            Union[qecSignedValues[code,
+                Join[qecZeroInstr[a, 0], gadget],
+                If[mode === "Encoder", 3 n, 5 n]]]],
+        {code, qecSignedCodes}, {mode, {"Verified", "Encoder"}}, {order, {"BitFlipFirst", "PhaseFirst"}}],
+    ConstantArray[{1}, {6, 2, 2}],
+    TestID -> "QEC-SteaneEC-correction-keeps-the-signs-of-the-code"
 ]

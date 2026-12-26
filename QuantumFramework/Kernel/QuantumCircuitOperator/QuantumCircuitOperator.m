@@ -8,6 +8,7 @@ PackageScope["QuantumCircuitOperatorQ"]
 PackageScope["BarrierQ"]
 PackageScope["injectionResets"]
 PackageScope["FromCircuitOperatorShorthand"]
+PackageScope["qiskitFailure"]
 
 
 QuantumCircuitOperator::invalidName = "`1` is not a recognized QuantumCircuitOperator constructor"
@@ -161,18 +162,32 @@ quantumCircuitApply[qco_QuantumCircuitOperator, qs_QuantumState, opts : OptionsP
     {
         "Schrodinger" :> Block[{n = 1, m = qco["Gates"]},
             Progress`EvaluateWithProgress[
-                Fold[(n++; FullSimplify @ #2[#1, Method -> {"TensorNetwork", "Computational" -> False}]) &, qs, injectionResets[qco]["NormalOperators"]],
+                Fold[(n++; FullSimplify @ schrodingerStep[#1, #2]) &, qs, injectionResets[qco]["NormalOperators", False, False]],
                 <|"Text" -> "Folding gates", "Progress" :> n / m, "Percentage" :> n / m, "ElapsedTime" -> Automatic, "RemainingTime" -> Automatic|>
             ]
         ],
         Automatic | "TensorNetwork" | {"TensorNetwork", subOpts___} :> TensorNetworkApply[injectionResets[qco]["Flatten"], qs, FilterRules[{subOpts}, Options[TensorNetworkApply]]],
         "QuEST" :> QuESTApply[qco, qs],
-        "Qiskit" | {"Qiskit", subOpts___} :> qco["Qiskit"][qs, subOpts],
+        "Qiskit" | {"Qiskit", subOpts___} :> With[{qiskit = qco["Qiskit"]}, If[FailureQ[qiskit], qiskitFailure[qiskit], qiskit[qs, subOpts]]],
         "Stabilizer" :> PauliStabilizerApply[qco, qs],
         {"Stabilizer", subOpts___} :> PauliStabilizerApply[qco, qs, subOpts],
         _ -> $Failed
     }
 ]
+
+(* One element of the "Schrodinger" route on what the route holds so far. While that is a state
+   and the element an operator or a channel on its wires, the element acts on it as on any
+   state, by composition; otherwise, after a measurement or on wires the state does not have,
+   the element is applied as a circuit of its own. *)
+schrodingerStep[qs_QuantumState, el : _QuantumOperator | _QuantumChannel] /; stateWiresQ[el, qs] := el[qs]
+
+schrodingerStep[state_, el_] := el[state, Method -> {"TensorNetwork", "Computational" -> False}]
+
+(* a circuit with no Qiskit form (a channel, a gate on qudits) says why rather than passing a
+   Failure on as if it were a Qiskit circuit *)
+QuantumCircuitOperator::qiskit = "The circuit has no Qiskit form: `1`"
+
+qiskitFailure[failure_] := (Message[QuantumCircuitOperator::qiskit, failure["Message"]]; failure)
 
 QuantumCircuitOperator::dim = "Circuit expecting dimensions `1`, but the state has dimensions `2`."
 
@@ -190,7 +205,9 @@ quantumCircuitApply[qco_QuantumCircuitOperator, qs_QuantumState, OptionsPattern[
                 ],
                 MapIndexed[
                     If[#2[[1]] <= qs["OutputQudits"], "I"[qs["Output"]["Extract", #2 + Length[qco["FullInputOrder"]]]], "I"] -> #1 &,
-                    Max[qco["Order"]] + Range[Max[0, qs["OutputQudits"] - Length[qco["FullInputOrder"]]]]
+                    (* "Max" is 1 for a circuit on no wires, such as a lone global phase, whose
+                       orders are empty *)
+                    qco["Max"] + Range[Max[0, qs["OutputQudits"] - Length[qco["FullInputOrder"]]]]
                 ]
             ]
         ],

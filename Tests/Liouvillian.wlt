@@ -340,3 +340,163 @@ VerificationTest[
 ]
 
 EndTestSection[]
+
+
+BeginTestSection["Liouvillian - jump operators given by name or matrix"]
+
+(* A qubit with H = w/2 Z, a lowering jump "J-" at rate g and a dephasing jump "Z" at rate k.
+   The populations relax at g (T1 = 1/g) and the coherence at g/2 + 2 k (1/T2 = 1/(2 T1) + 2 k),
+   rotating at w: the Liouvillian's eigenvalues are 0, -g and -(g/2 + 2 k) -+ i w. Jump
+   operators given by name gave an operator with no matrix. *)
+VerificationTest[
+    With[{l = QuantumOperator["Liouvillian"[QuantumOperator[\[Omega] / 2 PauliMatrix[3]], {"J-", "Z"}, {\[Gamma], k}]]},
+        Simplify[CharacteristicPolynomial[Normal[l["Matrix"]], x] - x (x + \[Gamma]) ((x + \[Gamma] / 2 + 2 k) ^ 2 + \[Omega] ^ 2)]
+    ],
+    0,
+    TestID -> "Liouvillian-named-jumps-T1-T2-spectrum"
+]
+
+(* every spelling of the same jump operators gives the same superoperator *)
+VerificationTest[
+    With[{h = QuantumOperator[\[Omega] / 2 PauliMatrix[3]]},
+        SameQ @@ (Normal[QuantumOperator["Liouvillian"[h, Sequence @@ #]]["Matrix"]] & /@ {
+            {{QuantumOperator["J-"], QuantumOperator["Z"]}, {\[Gamma], k}},
+            {{"J-", "Z"}, {\[Gamma], k}},
+            {{"J-", QuantumOperator["Z"]}, {\[Gamma], k}},
+            {{{{0, 0}, {1, 0}}, PauliMatrix[3]}, {\[Gamma], k}},
+            {{"J-", "Z"} -> {\[Gamma], k}}
+        })
+    ],
+    True,
+    TestID -> "Liouvillian-jump-spellings-agree"
+]
+
+(* one jump operator may be given without a list: a name, or a matrix, which is not a list of rows *)
+VerificationTest[
+    With[{h = QuantumOperator[\[Omega] / 2 PauliMatrix[3]]},
+        {
+            Normal[QuantumOperator["Liouvillian"[h, "Z", k]]["Matrix"]] === Normal[QuantumOperator["Liouvillian"[h, {QuantumOperator["Z"]}, {k}]]["Matrix"]],
+            Normal[QuantumOperator["Liouvillian"[h, PauliMatrix[3], k]]["Matrix"]] === Normal[QuantumOperator["Liouvillian"[h, {QuantumOperator["Z"]}, {k}]]["Matrix"]]
+        }
+    ],
+    {True, True},
+    TestID -> "Liouvillian-single-jump-without-list"
+]
+
+(* Dephasing alone at rate k, from |+>: the populations stay 1/2 and the coherence decays as
+   exp(-2 k t) while it turns at w, the evolution of the named-jump Liouvillian at time t. *)
+VerificationTest[
+    With[{\[Omega]0 = 1.3, k0 = 0.2, t0 = 1.7},
+        With[{rho = (Exp[t0 QuantumOperator["Liouvillian"[QuantumOperator[\[Omega]0 / 2 PauliMatrix[3]], {"Z"}, {k0}]]])[QuantumState["+"]]["DensityMatrix"]},
+            Max[Abs[Normal[rho] - {{1 / 2, Exp[- 2 k0 t0 - I \[Omega]0 t0] / 2}, {Exp[- 2 k0 t0 + I \[Omega]0 t0] / 2, 1 / 2}}]] < 10 ^ -10
+        ]
+    ],
+    True,
+    TestID -> "Liouvillian-named-dephasing-coherence-decay"
+]
+
+(* the "Hamiltonian" form takes the same names *)
+VerificationTest[
+    With[{h = QuantumOperator[\[Omega] / 2 PauliMatrix[3]]},
+        Normal[QuantumOperator["Hamiltonian"[h, {"J-", "Z"}, {\[Gamma], k}]]["Matrix"]] === Normal[QuantumOperator["Hamiltonian"[h, {QuantumOperator["J-"], QuantumOperator["Z"]}, {\[Gamma], k}]]["Matrix"]]
+    ],
+    True,
+    TestID -> "Hamiltonian-named-jumps"
+]
+
+(* a jump operator that cannot be built fails with a message, not with a silent Failure *)
+VerificationTest[
+    QuantumOperator["Liouvillian"[QuantumOperator["Z"], {"NotAnOperatorName"}, {k}]],
+    _Failure,
+    {QuantumOperator::invalidName, QuantumOperator::jump},
+    SameTest -> MatchQ,
+    TestID -> "Liouvillian-unknown-jump-name-message"
+]
+
+(* a matrix that is not square is no jump operator: it fails with a message rather than
+   dropping out of the dissipator *)
+VerificationTest[
+    QuantumOperator["Liouvillian"[QuantumOperator["Z"], {{1, 2, 3}}, k]],
+    _Failure,
+    {QuantumOperator::jump},
+    SameTest -> MatchQ,
+    TestID -> "Liouvillian-non-square-jump-message"
+]
+
+(* a number is read as QuantumOperator reads it, here c times the identity, and a jump
+   proportional to the identity leaves the state alone: only the Hamiltonian part remains *)
+VerificationTest[
+    Normal[QuantumOperator["Liouvillian"[QuantumOperator[\[Omega] / 2 PauliMatrix[3]], 5 / 2, k]]["Matrix"]] -
+        Normal[QuantumOperator["Liouvillian"[QuantumOperator[\[Omega] / 2 PauliMatrix[3]]]]["Matrix"]] // Simplify,
+    ConstantArray[0, {4, 4}],
+    TestID -> "Liouvillian-identity-jump-no-dissipation"
+]
+
+(* a qutrit Hamiltonian with a qubit jump operator fails with a message *)
+VerificationTest[
+    QuantumOperator["Liouvillian"[QuantumOperator[DiagonalMatrix[{1, 0, -1}]], {"Z"}, {k}]],
+    _Failure,
+    {QuantumOperator::jumpdims},
+    SameTest -> MatchQ,
+    TestID -> "Liouvillian-jump-dimension-mismatch-message"
+]
+
+EndTestSection[]
+
+
+BeginTestSection["QuantumEvolve - jump operators given by name"]
+
+(* Dephasing at rate k from |+> under H = w/2 Z: the populations stay 1/2 and the coherence is
+   exp(-2 k t -+ i w t)/2. Jump operators given by name failed with QuantumEvolve::jump. *)
+VerificationTest[
+    With[{w = 1.3, k = 0.2, t0 = 1.7},
+        With[{rho = QuantumEvolve[QuantumOperator[w / 2 PauliMatrix[3]], {"Z"} -> {k}, QuantumState["+"], {t, 0, 2}][t0]["DensityMatrix"]},
+            Max[Abs[Normal[rho] - {{1 / 2, Exp[- 2 k t0 - I w t0] / 2}, {Exp[- 2 k t0 + I w t0] / 2, 1 / 2}}]] < 10 ^ -5
+        ]
+    ],
+    True,
+    TestID -> "QuantumEvolve-named-dephasing"
+]
+
+(* named and built jump operators give the same evolution, with rates and without *)
+VerificationTest[
+    With[{h = QuantumOperator[1.1 / 2 PauliMatrix[3]], qs = QuantumState["+"]},
+        {
+            Max[Abs[Normal[QuantumEvolve[h, {"J-", "Z"} -> {0.3, 0.1}, qs, {t, 0, 2}][1.5]["DensityMatrix"]] -
+                Normal[QuantumEvolve[h, {QuantumOperator["J-"], QuantumOperator["Z"]} -> {0.3, 0.1}, qs, {t, 0, 2}][1.5]["DensityMatrix"]]]] < 10 ^ -6,
+            Max[Abs[Normal[QuantumEvolve[h, {"J-", PauliMatrix[3]}, qs, {t, 0, 2}][1.5]["DensityMatrix"]] -
+                Normal[QuantumEvolve[h, {QuantumOperator["J-"], QuantumOperator["Z"]}, qs, {t, 0, 2}][1.5]["DensityMatrix"]]]] < 10 ^ -6
+        }
+    ],
+    {True, True},
+    TestID -> "QuantumEvolve-named-jumps-agree"
+]
+
+(* a jump operator of another dimension than the Hamiltonian's qudits fails with a message *)
+VerificationTest[
+    QuantumEvolve[QuantumOperator[0.7 PauliMatrix[3]], {IdentityMatrix[3]}, QuantumState["+"], {t, 0, 1}],
+    _Failure,
+    {QuantumEvolve::jumpdims},
+    SameTest -> MatchQ,
+    TestID -> "QuantumEvolve-jump-dimension-message"
+]
+
+(* a jump operator that is not square fails with the message the "Liouvillian" constructor gives *)
+VerificationTest[
+    QuantumEvolve[QuantumOperator["Z"], {{{1, 0}}} -> {0.1}, QuantumState["+"], {t, 0, 1}],
+    _Failure,
+    {QuantumOperator::jump},
+    SameTest -> MatchQ,
+    TestID -> "QuantumEvolve-non-square-jump-message"
+]
+
+(* a name that builds no operator fails with the message the "Liouvillian" constructor gives *)
+VerificationTest[
+    QuantumEvolve[QuantumOperator["Z"], {"NotAnOperatorName"} -> {0.1}, QuantumState["+"], {t, 0, 1}],
+    _Failure,
+    {QuantumOperator::invalidName, QuantumOperator::jump},
+    SameTest -> MatchQ,
+    TestID -> "QuantumEvolve-unknown-jump-name-message"
+]
+
+EndTestSection[]

@@ -5,12 +5,11 @@
 
    Step 5 of the API redesign: the public surface after the renames.
 
-   Three things are pinned.  QECPauli is one object whose properties are the seven
-   former verbs, and returns what they returned.  The renamed heads and the
+   Three things are pinned.  A Pauli is written as a string or as its row, and the row
+   functions carry its phase.  The renamed heads and the
    properties that replace free functions give the same answers under the new
-   spelling.  And every retired name still works, returns the same value, and
-   warns exactly once per session -- the one-release deprecation the plan
-   promises.
+   spelling.  The retired names, kept for one release with a
+   warning, are gone.
    ============================================================================ *)
 
 Needs["Wolfram`QuantumFramework`"];
@@ -23,10 +22,15 @@ Get[FileNameJoin[{
 
 QECClearCache[];
 
+(* the noise a description stands for, as the calculations read it *)
+qecNoise = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`noiseRecord"];
+
 qecScope = "Wolfram`QuantumFramework`QEC`PackageScope`";
 qecPauliVector = Symbol[qecScope <> "pauliVector"];
 qecPauliString = Symbol[qecScope <> "pauliString"];
 qecPauliProduct = Symbol[qecScope <> "pauliProduct"];
+qecPauli[name_] := Symbol[qecScope <> "pauli" <> name];
+qecPauliMatrix[p_] := qecPauli["RowMatrix"][qecPauliVector[p]];
 qecHammingMatrix = Symbol[qecScope <> "classicalHammingMatrix"];
 
 steane = QECCode["SteaneCode"];
@@ -34,83 +38,78 @@ five = QECCode["5QubitCode"];
 
 
 (* ============================================================================
-   QECPauli
+   Pauli operators
    ============================================================================ *)
 
 VerificationTest[
-    QECPauli["XZZXI"],
-    QECPauli[{1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0}],
+    {qecPauliVector["XZZXI"], qecPauliString[{1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0}]},
+    {{1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0}, "XZZXI"},
     TestID -> "QEC-Surface-Pauli-canonical-form-is-the-row"
 ]
 
 VerificationTest[
-    With[{p = QECPauli["-iXY"]},
-        {p["String"], p["Vector"], p["Weight"], p["Phase"], p["Qubits"], p["Support"], p["HermitianQ"]}
-    ],
-    {"-iXY", {1, 1, 0, 1, 3}, 2, 3, 2, {1, 2}, False},
+    {qecPauliString[qecPauliVector["-iXY"]], qecPauliVector["-iXY"], qecPauli["Weight"]["-iXY"], qecPauli["Phase"]["-iXY"],
+     qecPauli["Qubits"][qecPauliVector["-iXY"]], Symbol[qecScope <> "rowSupport"][qecPauliVector["-iXY"]],
+     HermitianMatrixQ[qecPauliMatrix["-iXY"]], HermitianMatrixQ[qecPauliMatrix["-XY"]]},
+    {"-iXY", {1, 1, 0, 1, 3}, 2, 3, 2, {1, 2}, False, True},
     TestID -> "QEC-Surface-Pauli-properties"
 ]
 
 VerificationTest[
-    {QECPauli[{1, 0, 5}], QECPauli[QECPauli["X"]]},
-    {QECPauli[{1, 0, 1}], QECPauli["X"]},
+    {qecPauliVector[{1, 0, 5}], qecPauliVector[qecPauliVector["X"]]},
+    {{1, 0, 1}, qecPauliVector["X"]},
     TestID -> "QEC-Surface-Pauli-normalizes-phase-and-is-idempotent"
 ]
 
 VerificationTest[
-    {(QECPauli["X"] ** QECPauli["Z"])["String"], QECPauli["XX"]["Product", "ZZ", "YY"]["String"]},
+    {qecPauliString[qecPauliProduct["X", "Z"]], qecPauliString[qecPauliProduct["XX", "ZZ", "YY"]]},
     {"-iY", "-II"},
     TestID -> "QEC-Surface-Pauli-product-carries-the-Z4-phase"
 ]
 
 VerificationTest[
-    {QECPauli["XZZXI"]["CommuteQ", "IXZZX"], QECPauli["X"]["CommuteQ", QECPauli["Z"]]},
+    {qecPauli["CommuteQ"]["XZZXI", "IXZZX"], qecPauli["CommuteQ"]["X", "Z"]},
     {True, False},
     TestID -> "QEC-Surface-Pauli-commutation"
 ]
 
-(* The object and the verbs it replaces agree on every Pauli of two qubits. *)
+(* The product of two Paulis is the product of their matrices, sign and factor of i
+   included, on every pair of two qubits. *)
 VerificationTest[
     With[{all = Flatten[Outer[StringJoin, {"I", "X", "Y", "Z"}, {"I", "X", "Y", "Z"}]]},
         And @@ Flatten @ Table[
-            QECPauli[a]["Product", b]["Vector"] === qecPauliProduct[a, b],
+            Normal[qecPauliMatrix[qecPauliProduct[a, b]]] === Normal[qecPauliMatrix[a] . qecPauliMatrix[b]],
             {a, all}, {b, all}
         ]
     ],
     True,
-    TestID -> "QEC-Surface-Pauli-product-matches-the-row-algebra"
+    TestID -> "QEC-Surface-Pauli-product-matches-the-matrices"
 ]
 
 VerificationTest[
-    {Normal[QECPauli["Y"]["Matrix"]], Head[QECPauli["XZ"]["QuantumOperator"]]},
-    {{{0, -I}, {I, 0}}, QuantumOperator},
-    TestID -> "QEC-Surface-Pauli-as-a-matrix-and-an-operator"
+    Normal[qecPauliMatrix["Y"]],
+    {{0, -I}, {I, 0}},
+    TestID -> "QEC-Surface-Pauli-as-a-matrix"
 ]
 
+(* A row goes wherever a string goes. *)
 VerificationTest[
-    QECPauli[{"XI", "ZZ"}],
-    {QECPauli["XI"], QECPauli["ZZ"]},
-    TestID -> "QEC-Surface-Pauli-maps-over-a-list"
-]
-
-(* An object goes wherever a string or a row went. *)
-VerificationTest[
-    {five["Syndrome", QECPauli["XIIII"]] === five["Syndrome", "XIIII"], QECPauliQ[QECPauli["XX"]]},
+    {five["Syndrome", qecPauliVector["XIIII"]] === five["Syndrome", "XIIII"], qecPauli["Q"][qecPauliVector["XX"]]},
     {True, True},
-    TestID -> "QEC-Surface-Pauli-is-accepted-where-a-string-is"
+    TestID -> "QEC-Surface-Pauli-row-is-accepted-where-a-string-is"
 ]
 
 VerificationTest[
-    QECPauli["XQ"],
-    $Failed,
-    {QECPauli::invalid},
+    FailureQ[qecPauliVector["XQ"]],
+    True,
+    {QECCode::pauli},
     TestID -> "QEC-Surface-Pauli-refuses-a-bad-string"
 ]
 
 VerificationTest[
-    QECPauli[{1, 2, 0}],
-    $Failed,
-    {QECPauli::badrow},
+    FailureQ[qecPauliVector[{1, 2, 0}]],
+    True,
+    {QECCode::paulirow},
     TestID -> "QEC-Surface-Pauli-refuses-a-bad-row"
 ]
 
@@ -120,22 +119,22 @@ VerificationTest[
    ============================================================================ *)
 
 VerificationTest[
-    Head[QECFaultTolerantCircuit[{{"R", 1}, {"H", 1}, {"M", 1}}, steane]],
-    QECFaultTolerantCircuit,
+    Head[QECCircuit[steane, "FaultTolerant"[{"Reset" -> 1, "H" -> 1, "Measurement" -> 1}]]],
+    QECCircuit,
     TestID -> "QEC-Surface-fault-tolerant-circuit-head"
 ]
 
 VerificationTest[
-    StringQ[QECStim[QECCode["BitFlipCode"], QECNoiseModel["Circuit", 1/100], 1]],
+    StringQ[QECCircuit[QECCode["BitFlipCode"], "Circuit"[1/100], 1]["Stim"]],
     True,
     TestID -> "QEC-Surface-Stim-writer"
 ]
 
 VerificationTest[
-    With[{bf = QECCode["BitFlipCode"], noise = QECNoiseModel["Circuit", 1/100]},
-        QECDetectorModel[bf, noise, 2]["StimString"] === QECStim[bf, noise, 2]
+    With[{bf = QECCode["BitFlipCode"], noise = qecNoise["Circuit"[1/100]]},
+        Hash[StringDelete[QECDetectorModel[bf, noise, 2]["Stim"], StartOfLine ~~ "#" ~~ Shortest[___] ~~ "\n"], "SHA256", "HexString"]
     ],
-    True,
+    "fb5979a39e55eea0956782fcbd021181bf3dad9a572a40ca550f4fcf66e3b844",
     TestID -> "QEC-Surface-detector-model-gives-its-Stim-source"
 ]
 
@@ -146,119 +145,40 @@ VerificationTest[
 ]
 
 VerificationTest[
-    {steane["RemoveQubit"] === QECRemoveQubit[steane],
-     steane["RemoveQubit", 3] === QECRemoveQubit[steane, 3],
-     QECCode["BitFlipCode"]["Concatenate", QECCode["PhaseFlipCode"]] ===
-         QECConcatenate[QECCode["BitFlipCode"], QECCode["PhaseFlipCode"]],
-     With[{c4 = QECCode[{"XXXX", "ZZZZ"}]}, c4["Paste", c4, 1, 1] === QECPasteCodes[c4, c4, 1, 1]]},
-    {True, True, True, True},
-    TestID -> "QEC-Surface-constructions-as-properties-agree-with-the-functions"
-]
-
-VerificationTest[
-    SubsetQ[steane["Properties"], {"Concatenate", "RemoveQubit", "Paste"}],
-    True,
-    TestID -> "QEC-Surface-construction-properties-are-listed"
-]
-
-VerificationTest[
-    QECCode["CSS", {{0, 0, 0, 1, 1, 1, 1}, {0, 1, 1, 0, 0, 1, 1}, {1, 0, 1, 0, 1, 0, 1}}]["Parameters"],
+    QECCode["CSS"[{{0, 0, 0, 1, 1, 1, 1}, {0, 1, 1, 0, 0, 1, 1}, {1, 0, 1, 0, 1, 0, 1}}]]["Parameters"],
     {7, 1, 3},
     TestID -> "QEC-Surface-Hamming-matrix-is-an-ordinary-matrix"
 ]
 
 
 (* ============================================================================
-   The retired names: same value, one warning
+   The retired names are gone (they were kept for one release, with a warning)
    ============================================================================ *)
 
 VerificationTest[
-    QECPauliVector["XZ"],
-    qecPauliVector["XZ"],
-    {QECPauliVector::qecdeprecated},
-    TestID -> "QEC-Surface-alias-PauliVector-works-and-warns"
-]
-
-(* Second use in the same session: the same value and no message. *)
-VerificationTest[
-    QECPauliVector["ZX"],
-    qecPauliVector["ZX"],
-    TestID -> "QEC-Surface-alias-warns-once"
+    Select[
+        {"QECPauliVector", "QECPauliString", "QECPauliWeight", "QECPauliCommuteQ", "QECPauliProduct",
+         "QECPauliPhase", "QECPauli", "QECPauliQ", "QECNoiseModel", "QECNoiseModelQ", "QECRegister", "QECRegisterQ",
+         "QECTransversalGate", "QECTransversalGateQ", "QECFaultTolerant", "QECStimCircuit", "QECCodeCatalog", "QECClassicalHammingMatrix"},
+        Names["Wolfram`QuantumFramework`QEC`" <> #] =!= {} &
+    ],
+    {},
+    TestID -> "QEC-Surface-retired-names-are-gone"
 ]
 
 VerificationTest[
-    QECPauliString[{1, 1, 0}],
-    "Y",
-    {QECPauliString::qecdeprecated},
-    TestID -> "QEC-Surface-alias-PauliString-works-and-warns"
+    {MatchQ[QECCode["BitFlipCode"]["StimCircuit"], _[_]["StimCircuit"]],
+     MatchQ[QECDetectorModel[QECCode["BitFlipCode"], "Circuit"[1/100], 1]["StimString"], _[_]["StimString"]]},
+    {True, True},
+    {QECCode::undefprop, QECDetectorModel::undefprop},
+    TestID -> "QEC-Surface-retired-properties-are-gone"
 ]
 
 VerificationTest[
-    QECPauliWeight["XIZ"],
-    2,
-    {QECPauliWeight::qecdeprecated},
-    TestID -> "QEC-Surface-alias-PauliWeight-works-and-warns"
-]
-
-VerificationTest[
-    QECPauliCommuteQ["X", "Z"],
-    False,
-    {QECPauliCommuteQ::qecdeprecated},
-    TestID -> "QEC-Surface-alias-PauliCommuteQ-works-and-warns"
-]
-
-VerificationTest[
-    QECPauliProduct["X", "Z"],
-    {1, 1, 3},
-    {QECPauliProduct::qecdeprecated},
-    TestID -> "QEC-Surface-alias-PauliProduct-works-and-warns"
-]
-
-VerificationTest[
-    QECPauliPhase["-iX"],
-    3,
-    {QECPauliPhase::qecdeprecated},
-    TestID -> "QEC-Surface-alias-PauliPhase-works-and-warns"
-]
-
-VerificationTest[
-    Head[QECFaultTolerant[{{"R", 1}, {"M", 1}}, steane]],
-    QECFaultTolerantCircuit,
-    {QECFaultTolerant::qecdeprecated},
-    TestID -> "QEC-Surface-alias-FaultTolerant-works-and-warns"
-]
-
-VerificationTest[
-    QECStimCircuit[QECCode["BitFlipCode"]],
-    QECStim[QECCode["BitFlipCode"]],
-    {QECStimCircuit::qecdeprecated},
-    TestID -> "QEC-Surface-alias-StimCircuit-works-and-warns"
-]
-
-VerificationTest[
-    QECCode["BitFlipCode"]["StimCircuit"],
-    QECCode["BitFlipCode"]["Stim"],
-    {QECCode::qecdeprecated},
-    TestID -> "QEC-Surface-alias-StimCircuit-property-works-and-warns"
-]
-
-VerificationTest[
-    QECCode["BitFlipCode"]["Stim", QECNoiseModel["Circuit", 1/100], 2] ===
-        QECStim[QECCode["BitFlipCode"], QECNoiseModel["Circuit", 1/100], 2],
-    True,
+    (* the text without its comment lines, against a stored one *)
+    Hash[StringRiffle[Select[StringSplit[#, "\n"], ! StringStartsQ[#, "#"] &], "\n"], "SHA256", "HexString"] & /@ {
+        QECCode["BitFlipCode"]["Stim", "Circuit"[1/100], 2],
+        QECCircuit[QECCode["BitFlipCode"], "Circuit"[1/100], 2]["Stim"]},
+    ConstantArray["cb7726060c8d39753804490e95e325ed27c22cafb9019fd96e9989d791f2fa3d", 2],
     TestID -> "QEC-Surface-Stim-as-a-code-property"
-]
-
-VerificationTest[
-    QECCodeCatalog[] === QECCode["Catalog"],
-    True,
-    {QECCodeCatalog::qecdeprecated},
-    TestID -> "QEC-Surface-alias-CodeCatalog-works-and-warns"
-]
-
-VerificationTest[
-    QECClassicalHammingMatrix[3],
-    qecHammingMatrix[3],
-    {QECClassicalHammingMatrix::qecdeprecated},
-    TestID -> "QEC-Surface-alias-ClassicalHammingMatrix-works-and-warns"
 ]

@@ -39,7 +39,7 @@ PackageScope[hierarchyPaulis]
 (*                                                                              *)
 (* Exactness: exact entries are compared with PossibleZeroQ, so                  *)
 (* T = diag(1, e^(i pi/4)) is decided exactly; machine numbers to Chop's         *)
-(* tolerance.                                                                    *)
+(* tolerance, and numbers of stated precision to their digits.                   *)
 (*                                                                              *)
 (* This is a property of a unitary, not of a code, and its natural home is      *)
 (* QuantumOperator in the framework.  It lives here until the layer moves into  *)
@@ -57,14 +57,20 @@ Options[QECCliffordHierarchyLevel] = {"MaxLevel" -> 4};
 
 (* ---- the input, as an exact unitary matrix on n qubits ---- *)
 
-gateMatrix[op_Wolfram`QuantumFramework`QuantumOperator] := Normal[op["MatrixRepresentation"]]
+(* The levels are defined by the Paulis of n qubits, so an operator has to act on qubits:
+   a four-level system is not two of them.  A bare 2^n x 2^n matrix is read on n qubits. *)
+gateMatrix[op_Wolfram`QuantumFramework`QuantumOperator] := If[
+    MatchQ[op["InputDimensions"], {2 ..}] && op["InputDimensions"] === op["OutputDimensions"],
+    Normal[op["MatrixRepresentation"]],
+    $Failed
+]
 gateMatrix[name_String] := Quiet @ Check[gateMatrix[Wolfram`QuantumFramework`QuantumOperator[name]], $Failed]
 gateMatrix[name_[args___]] /; StringQ[name] :=
     Quiet @ Check[gateMatrix[Wolfram`QuantumFramework`QuantumOperator[name[args]]], $Failed]
 gateMatrix[m_ ? SquareMatrixQ] := Normal[m]
 gateMatrix[_] := $Failed
 
-qubitUnitaryQ[m_] := MatrixQ[m] && With[{d = Length[m]},
+qubitUnitaryQ[m_] := SquareMatrixQ[m] && With[{d = Length[m]},
     d >= 2 && IntegerQ[Log2[d]] && AllTrue[Flatten[m . ConjugateTranspose[m] - IdentityMatrix[d]], zeroQ]
 ]
 
@@ -72,37 +78,36 @@ qubitUnitaryQ[m_] := MatrixQ[m] && With[{d = Length[m]},
 (* ---- level 1: proportional to a Pauli ---- *)
 
 (* Exact entries are decided exactly; machine-precision ones to Chop's tolerance, so a
-   numerically built gate is not refused for rounding in its last digit. *)
-zeroQ[x_] := PossibleZeroQ[Chop[x]]
+   numerically built gate is not refused for rounding in its last digit; and entries given
+   to a stated number of digits to those digits. *)
+zeroQ[x_] := PossibleZeroQ[If[Precision[x] === MachinePrecision, Chop[x], x]]
 
-proportionalToPauliQ[m_List] := Module[{d = Length[m], n, x, c, xm, diag, z, bits},
-    n = Log2[d];
-    c = SelectFirst[Range[d], ! zeroQ[m[[1, #]]] &, None];
-    If[c === None, Return[False]];
-    x = c - 1;
+(* The first nonzero entry of row 1 says which X string the matrix carries; with it
+   divided out what is left has to be diagonal, and that diagonal a Z string. *)
+proportionalToPauliQ[m_List] := With[{c = SelectFirst[Range[Length[m]], ! zeroQ[m[[1, #]]] &, None]},
     (* U X^x, with X^x the permutation |i> -> |i XOR x> *)
-    xm = m[[All, BitXor[Range[0, d - 1], x] + 1]];
-    If[ ! AllTrue[Flatten[xm - DiagonalMatrix[Diagonal[xm]]], zeroQ], Return[False]];
-    diag = Diagonal[xm] / xm[[1, 1]];
+    c =!= None && diagonalPauliQ[m[[All, BitXor[Range[0, Length[m] - 1], c - 1] + 1]]]
+]
+
+diagonalPauliQ[xm_List] :=
+    AllTrue[Flatten[xm - DiagonalMatrix[Diagonal[xm]]], zeroQ] && zStringQ[Diagonal[xm] / xm[[1, 1]]]
+
+zStringQ[diag_List] := With[{d = Length[diag], n = Log2[Length[diag]]},
     (* qubit 1 is the most significant bit, so qubit j sits at 2^(n - j) *)
-    z = Table[If[zeroQ[diag[[2^(n - j) + 1]] - 1], 0, 1], {j, n}];
-    bits = IntegerDigits[Range[0, d - 1], 2, n];
+    {z = Boole[! zeroQ[diag[[2^(n - #) + 1]] - 1]] & /@ Range[n],
+     bits = If[IntegerQ[n], Tuples[{0, 1}, n], IntegerDigits[Range[0, d - 1], 2, n]]},
     AllTrue[diag - (-1)^(bits . z), zeroQ]
 ]
 
 
 (* ---- level k, by the definition ---- *)
 
-hierarchyPaulis[n_Integer, k_Integer] := hierarchyPaulis[n, k] = Module[{rows},
-    rows = If[ k <= 3,
-        Join[
-            Table[Append[ReplacePart[ConstantArray[0, 2 n], j -> 1], 0], {j, n}],
-            Table[Append[ReplacePart[ConstantArray[0, 2 n], n + j -> 1], 0], {j, n}]
-        ],
-        Rest[Join[#, {0}] & /@ Tuples[{0, 1}, 2 n]]
-    ];
-    Normal[pauliRowMatrix[#]] & /@ rows
-]
+hierarchyPaulis[n_Integer, k_Integer] := qecMemoKey[hierarchyPaulis[n, k]] =
+    Normal[pauliRowMatrix[#]] & /@ hierarchyRows[n, k]
+
+(* X_1..X_n then Z_1..Z_n up to level 3; every non-identity Pauli beyond *)
+hierarchyRows[n_Integer, k_Integer /; k <= 3] := Append[#, 0] & /@ IdentityMatrix[2 n]
+hierarchyRows[n_Integer, _Integer] := Rest[Append[#, 0] & /@ Tuples[{0, 1}, 2 n]]
 
 cliffordHierarchyMemberQ[m_List, 1] := proportionalToPauliQ[m]
 
@@ -113,13 +118,10 @@ cliffordHierarchyMemberQ[m_List, k_Integer /; k >= 2] := With[{md = ConjugateTra
 
 (* ---- the function ---- *)
 
-QECCliffordHierarchyLevel[u_, opts : OptionsPattern[]] := Module[
+QECCliffordHierarchyLevel[u_, opts : OptionsPattern[]] := With[
     {m = gateMatrix[u], max = OptionValue["MaxLevel"]},
-    If[ m === $Failed || ! qubitUnitaryQ[m],
-        Message[QECCliffordHierarchyLevel::gate, u]; Return[$Failed]
-    ];
-    Replace[
-        SelectFirst[Range[max], cliffordHierarchyMemberQ[m, #] &, None],
-        None -> Missing["AboveLevel", max]
+    If[ FailureQ[m] || ! qubitUnitaryQ[m],
+        qecMessageFailure[QECCliffordHierarchyLevel::gate, u],
+        Replace[SelectFirst[Range[max], cliffordHierarchyMemberQ[m, #] &, None], None -> Missing["AboveLevel", max]]
     ]
 ]

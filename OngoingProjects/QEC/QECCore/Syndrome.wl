@@ -3,6 +3,7 @@
 Package["Wolfram`QuantumFramework`QEC`"]
 
 PackageScope[codeSwapped]
+PackageScope[codeSyndromes]
 PackageScope[codeCorrectableWeight]
 PackageScope[codeDecoderToWeight]
 PackageScope[codeDecoderReach]
@@ -19,35 +20,42 @@ PackageScope[codeDecoderReach]
 
 (* Check matrix with its X and Z halves exchanged: multiplying by its transpose
    is the symplectic form. Memoised per code. *)
-codeSwapped[a_Association] := codeSwapped[a] = With[{mat = a["CheckMatrix"], n = a["Qubits"]},
-    Join[mat[[All, n + 1 ;; 2 n]], mat[[All, 1 ;; n]], 2]
-]
+codeSwapped[a_Association] := qecMemoKey[codeSwapped[a]] = swapHalves[a["CheckMatrix"]]
 
-codeSyndromeVector[a_Association, v_List] := Mod[symplecticPart[v] . Transpose[codeSwapped[a]], 2]
+(* The syndromes of a list of errors, and of one. *)
+codeSyndromes[a_Association, rows_List] := rowProducts[rows, codeSwapped[a]]
+
+codeSyndromeVector[a_Association, v_List] := First[codeSyndromes[a, {v}]]
 
 QECCode::errsize = "The error must act on `1` qubits.";
 
-codeSyndrome[a_Association, err_] := With[{v = pauliVector[err]},
+(* an error as a row on the qubits of the code, or the refusal *)
+codeErrorVector[a_Association, err_] := With[{v = pauliVector[err]},
     Which[
-        v === $Failed, $Failed,
-        Length[v] =!= 2 a["Qubits"] + 1, Message[QECCode::errsize, a["Qubits"]]; $Failed,
-        True, codeSyndromeVector[a, v]
+        FailureQ[v], v,
+        ! codePauliQ[a, v], qecMessageFailure[QECCode::errsize, a["Qubits"]],
+        True, v
     ]
 ]
 
+codeSyndrome[a_Association, err_] := Replace[codeErrorVector[a, err], v_List :> codeSyndromeVector[a, v]]
+
 (* Syndromes of every weight-one error, keyed by the error. *)
-codeSyndromeTable[a_Association] := codeSyndromeTable[a] = AssociationMap[
-    codeSyndromeVector[a, pauliVector[#]] &,
-    pauliString /@ weightOneVectors[a["Qubits"]]
+codeSyndromeTable[a_Association] := qecMemoKey[codeSyndromeTable[a]] = With[
+    {errors = weightOneVectors[a["Qubits"]]},
+    AssociationThread[pauliString /@ errors, codeSyndromes[a, errors]]
 ]
 
 
 (* ---- the lookup decoder ---- *)
 
 (* The weight the code is guaranteed to correct, t = floor((d-1)/2). *)
-codeCorrectableWeight[a_Association] := With[{d = codeDistance[a]},
-    If[d === Infinity, 0, Floor[(d - 1) / 2]]
-]
+codeCorrectableWeight[a_Association] := correctableWeight[codeDistance[a]]
+
+(* The same from a distance.  A code with no logical qubit has no finite one, and nothing to
+   correct. *)
+correctableWeight[Infinity] := 0
+correctableWeight[d_] := Floor[(d - 1) / 2]
 
 (* Minimum-weight lookup: walk the error weights upwards and keep the first error
    found for each syndrome, so every stored correction has least weight for it.
@@ -64,18 +72,15 @@ codeCorrectableWeight[a_Association] := With[{d = codeDistance[a]},
    This is a table, i.e. exact but exponential in the reach.  The matching and
    belief-propagation decoders of roadmap item 2 replace it for the codes where a
    table is not an option. *)
-codeDecoderToWeight[a_Association, maxWeight_Integer] := codeDecoderToWeight[a, maxWeight] = Module[{n = a["Qubits"], table},
-    table = <|codeSyndromeVector[a, pauliIdentity[n]] -> pauliIdentity[n]|>;
-    Do[
-        Do[
-            With[{syn = codeSyndromeVector[a, v]},
-                If[! KeyExistsQ[table, syn], table[syn] = v]
-            ],
-            {v, weightKVectors[n, w]}
-        ],
-        {w, 1, maxWeight}
-    ];
-    table
+codeDecoderToWeight[a_Association, maxWeight_Integer] := qecMemoKey[codeDecoderToWeight[a, maxWeight]] = With[
+    (* every error of weight 0 to maxWeight, lightest first; their syndromes in one
+       matrix product; GroupBy keeps the first, i.e. lightest, error of each syndrome *)
+    {errors = Catenate[weightKVectors[a["Qubits"], #] & /@ Range[0, maxWeight]]},
+    GroupBy[
+        Transpose[{codeSyndromes[a, errors], errors}],
+        First -> Last,
+        First
+    ]
 ]
 
 codeDecoderReach[a_Association] := Max[codeCorrectableWeight[a], 1]
@@ -84,12 +89,10 @@ codeDecoder[a_Association] := codeDecoderToWeight[a, codeDecoderReach[a]]
 
 QECCode::badsyn = "The syndrome must be a binary vector of length `1`.";
 
-codeDecode[a_Association, syn_List] := With[{m = codeStabilizerCount[a]},
-    If[ Length[syn] =!= m || ! SubsetQ[{0, 1}, DeleteDuplicates[syn]],
-        Message[QECCode::badsyn, m]; $Failed,
-        Replace[Lookup[codeDecoder[a], Key[syn], Missing["UndecodableSyndrome", syn]], v : {__Integer} :> pauliString[v]]
-    ]
-]
+codeDecode[a_Association, syn : {(0 | 1) ...}] /; Length[syn] === codeStabilizerCount[a] :=
+    Replace[Lookup[codeDecoder[a], Key[syn], Missing["UndecodableSyndrome", syn]], v : {__Integer} :> pauliString[v]]
+
+codeDecode[a_Association, _List] := qecMessageFailure[QECCode::badsyn, codeStabilizerCount[a]]
 
 
 (* ---- the cycle ---- *)
@@ -102,60 +105,40 @@ codeDecode[a_Association, syn_List] := With[{m = codeStabilizerCount[a]},
    "Outcome": a decoder that returns the wrong coset is not the same failure as a
    syndrome it cannot decode at all, and the prototype's single Success boolean
    could not tell them apart. *)
-codeCorrectionCycle[a_Association, err_] := Module[{v, syn, corr, residual, inStabilizer},
-    v = pauliVector[err];
-    If[v === $Failed || Length[v] =!= 2 a["Qubits"] + 1, Message[QECCode::errsize, a["Qubits"]]; Return[$Failed]];
-
-    syn = codeSyndromeVector[a, v];
-    corr = Lookup[codeDecoder[a], Key[syn], Missing["UndecodableSyndrome", syn]];
-
-    If[ MissingQ[corr],
-        Return[<|
-            "Error" -> pauliString[v], "Syndrome" -> syn, "Correction" -> corr,
-            "Residual" -> Missing["Undecodable"], "Outcome" -> "Undecodable", "Success" -> False
-        |>]
-    ];
-
-    residual = pauliProduct[v, corr];
-    inStabilizer = gf2MemberQ[codeBasis[a], symplecticPart[residual]];
-
-    <|
-        "Error" -> pauliString[v],
-        "Syndrome" -> syn,
-        "Correction" -> pauliString[corr],
-        "Residual" -> pauliString[residual],
-        "Outcome" -> If[inStabilizer, "Corrected", "LogicalError"],
-        "Success" -> inStabilizer
-    |>
-]
+codeCorrectionCycle[a_Association, err_] := Replace[codeErrorVector[a, err], v_List :> With[
+    {syn = codeSyndromeVector[a, v]},
+    Join[
+        <|"Error" -> pauliString[v], "Syndrome" -> syn|>,
+        Replace[Lookup[codeDecoder[a], Key[syn], Missing["UndecodableSyndrome", syn]], {
+            corr_Missing :> <|"Correction" -> corr, "Residual" -> Missing["Undecodable"], "Outcome" -> "Undecodable", "Success" -> False|>,
+            corr_ :> With[{residual = pauliProduct[v, corr]}, {ok = gf2MemberQ[codeBasis[a], symplecticPart[residual]]},
+                <|"Correction" -> pauliString[corr], "Residual" -> pauliString[residual],
+                  "Outcome" -> If[ok, "Corrected", "LogicalError"], "Success" -> ok|>
+            ]
+        }]
+    ]
+]]
 
 (* The same cycle run on an actual encoded state through the engine: the error and
    the correction are applied as gates and the stabilizers are compared with their
-   signs.  This checks restoration of that one fiducial state, so a residual that
-   fixes it (a logical Z on the |0_L> completion) counts as success here and as a
+   signs.  This checks restoration of that one state, logical zero, so a residual that
+   fixes it (a logical Z) counts as success here and as a
    logical error in the symplectic cycle above.  The two are meant to disagree
    there; the difference is the point of running both. *)
-codePhysicalCorrectionCycle[a_Association, err_] := Module[{gens, reference, damaged, syn, corr, final},
-    gens = codeCompletedGenerators[a];
-    If[gens === $Failed, Return[$Failed]];
+codePhysicalCorrectionCycle[a_Association, err_] := Replace[codeErrorVector[a, err], v_List :> physicalCycle[a, v]]
 
-    reference = Wolfram`QuantumFramework`PauliStabilizer[pauliString /@ gens];
-    damaged = applyPauliVector[reference, pauliVector[err]];
-    syn = (1 - (damaged["Expectation", #] & /@ (pauliString /@ codeVectors[a]))) / 2;
-    corr = Lookup[codeDecoder[a], Key[syn], Missing["UndecodableSyndrome", syn]];
-
-    If[ MissingQ[corr],
-        Return[<|"Error" -> pauliString[pauliVector[err]], "Syndrome" -> syn, "Correction" -> corr, "Success" -> False|>]
-    ];
-
-    final = applyPauliVector[damaged, corr];
-
-    <|
-        "Error" -> pauliString[pauliVector[err]],
-        "Syndrome" -> syn,
-        "Correction" -> pauliString[corr],
-        "Success" -> final["Stabilizers"] === reference["Stabilizers"]
-    |>
+physicalCycle[a_Association, v_List] := With[
+        {reference = Wolfram`QuantumFramework`PauliStabilizer[pauliString /@ codeCompletedGenerators[a]]},
+        {damaged = applyPauliVector[reference, v]},
+        {syn = (1 - (damaged["Expectation", #] & /@ (pauliString /@ codeVectors[a]))) / 2},
+        Join[
+            <|"Error" -> pauliString[v], "Syndrome" -> syn|>,
+            Replace[Lookup[codeDecoder[a], Key[syn], Missing["UndecodableSyndrome", syn]], {
+                corr_Missing :> <|"Correction" -> corr, "Success" -> False|>,
+                corr_ :> <|"Correction" -> pauliString[corr],
+                    "Success" -> applyPauliVector[damaged, corr]["Stabilizers"] === reference["Stabilizers"]|>
+            }]
+        ]
 ]
 
 

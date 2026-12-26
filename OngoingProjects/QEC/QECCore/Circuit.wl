@@ -2,19 +2,17 @@
 
 Package["Wolfram`QuantumFramework`QEC`"]
 
-PackageExport[QECSyndromeCircuit]
-
-PackageScope[circuitData]
-PackageScope[circuitInstructions]
-PackageScope[circuitQubitCount]
 PackageScope[codeCircuitInstructions]
 PackageScope[generatorInstructions]
 PackageScope[framePropagate]
+PackageScope[framePropagateBatch]
 PackageScope[frameZero]
+PackageScope[frameSensitivities]
 PackageScope[circuitSchedule]
 PackageScope[circuitIdleQubits]
 PackageScope[circuitInstructionLayers]
-PackageScope[circuitIdleAnchor]
+PackageScope[circuitGaps]
+PackageScope[gapWaits]
 PackageScope[circuitIdleSlots]
 PackageScope[instructionEngineGates]
 PackageScope[engineGateInstructions]
@@ -130,12 +128,6 @@ PackageScope[rotation]
 (* "Reset" rate is.                                                                *)
 (* ============================================================================ *)
 
-QECSyndromeCircuit::usage = "QECSyndromeCircuit[code] gives the syndrome-extraction circuit of a stabilizer code: one ancilla per generator, measured once.\nQECSyndromeCircuit[code, r] repeats the extraction for r rounds, resetting the ancillas between them.\ncirc[prop] gives a property; circ[\"Properties\"] lists them.";
-
-QECSyndromeCircuit::rounds = "The number of rounds must be a positive integer; got `1`.";
-QECSyndromeCircuit::noprop = "`1` is not a property of QECSyndromeCircuit. Use circ[\"Properties\"] for the list.";
-
-
 (* ---- instructions ---- *)
 
 (* An instruction is a plain list {op, qubits...}, deliberately not an expression
@@ -188,7 +180,7 @@ rotation[f_, v_List, n_Integer, support_List] :=
 (* One generator, one ancilla, one round.  The CNOTs follow the given order of the
    support, qubit order when none is given. *)
 generatorInstructions[v_List, n_Integer, ancilla_Integer] :=
-    generatorInstructions[v, n, ancilla, Select[Range[n], letterAt[v, n, #] =!= {0, 0} &]]
+    generatorInstructions[v, n, ancilla, rowSupport[v]]
 
 generatorInstructions[v_List, n_Integer, ancilla_Integer, support_List] := Join[
     {{"R", ancilla}},
@@ -198,42 +190,12 @@ generatorInstructions[v_List, n_Integer, ancilla_Integer, support_List] := Join[
     {{"M", ancilla}}
 ]
 
-codeCircuitInstructions[a_Association, rounds_Integer] := codeCircuitInstructions[a, rounds] = With[
-    {n = a["Qubits"], mat = a["CheckMatrix"], order = codeCheckOrder[a]},
-    Catenate @ Table[
-        Catenate @ Table[generatorInstructions[mat[[j]], n, n + j, order[[j]]], {j, Length[mat]}],
-        {rounds}
-    ]
-]
-
-
-(* ---- construction ---- *)
-
-QECSyndromeCircuit[QECCode[a_Association]] := QECSyndromeCircuit[QECCode[a], 1]
-
-QECSyndromeCircuit[QECCode[a_Association], rounds_] := If[
-    ! (IntegerQ[rounds] && rounds > 0),
-    Message[QECSyndromeCircuit::rounds, rounds]; $Failed,
-    QECSyndromeCircuit[<|
-        "Instructions" -> codeCircuitInstructions[a, rounds],
-        "DataQubits" -> a["Qubits"],
-        "Ancillas" -> codeStabilizerCount[a],
-        "Rounds" -> rounds,
-        "Code" -> a
-    |>]
-]
-
-
-(* ---- accessors ---- *)
-
-circuitData[QECSyndromeCircuit[a_Association]] := a
-circuitInstructions[a_Association] := a["Instructions"]
-circuitQubitCount[a_Association] := a["DataQubits"] + a["Ancillas"]
-
-(* The record is filled in emission order: round 1 generator 1, round 1 generator 2,
-   ... so measurement index (r-1) m + j is generator j of round r. *)
-circuitMeasurementLabels[a_Association] := Catenate @ Table[
-    {r, j}, {r, a["Rounds"]}, {j, a["Ancillas"]}
+codeCircuitInstructions[a_Association, rounds_Integer] := qecMemoKey[codeCircuitInstructions[a, rounds]] = With[
+    {oneRound = Catenate @ MapThread[
+        generatorInstructions[#1, a["Qubits"], a["Qubits"] + #3, #2] &,
+        {a["CheckMatrix"], codeCheckOrder[a], Range[codeStabilizerCount[a]]}
+    ]},
+    Catenate[ConstantArray[oneRound, rounds]]
 ]
 
 
@@ -241,13 +203,11 @@ circuitMeasurementLabels[a_Association] := Catenate @ Table[
 
 (* The whole point of the circuit being Clifford and the noise being Pauli: a
    fault does not have to be simulated as a state, it can be carried as a Pauli
-   *frame* and pushed through the gates by conjugation, which over GF(2) is four
+   *frame* and pushed through the gates by conjugation, which over GF(2) is a few
    XORs.  The noiseless run produces a fixed outcome record; a frame's only effect
    is to flip a subset of those outcomes and to leave a residual Pauli on the data.
-   That is exactly Stim's model, it is linear in the frame, and it means the whole
-   noisy experiment is GF(2) bookkeeping rather than state simulation.
-   Phases never enter: the frame's contribution to an outcome is whether it
-   anticommutes with the measured Z, which is the ancilla's X bit.
+   That is exactly Stim's model.  Phases never enter: the frame's contribution to an
+   outcome is whether it anticommutes with the measured Z, which is the X bit.
 
      H     x <-> z
      S     z ^= x           (Z-rotation: X -> Y)
@@ -256,74 +216,98 @@ circuitMeasurementLabels[a_Association] := Catenate @ Table[
      CNOT  x_t ^= x_c, z_c ^= z_t
      R     x, z := 0        (the ancilla is re-prepared, so its frame is discarded)
      CZ    z_t ^= x_c, z_c ^= x_t
-     M     record x         (an X on the ancilla flips the readout)
+     M     record x         (an X on the qubit flips the readout)
      MH    herald x         (same, but into the herald list)
+     X, Y, Z               nothing: a Pauli conjugates a Pauli to itself up to sign.
+                            Still emitted, since a gate the noise model cannot see is
+                            a fault location silently lost.
+     T, Tdg                refused: a Pauli pushed through T is not a Pauli.
 
    Faults are given as {instructionIndex, qubit, {x, z}} and are applied *after*
    the instruction at that index; index 0 means before the circuit starts, which
    is where a code-capacity error on the data lands.  Readout noise is a fault on the
-   ancilla placed just before its "M": the ancilla is reset immediately after, so
-   flipping it there flips the record and nothing else, which is precisely what a
-   classical readout error is. *)
+   ancilla placed just before its "M".
+
+   BACKWARDS, ONCE PER CIRCUIT.  Every output -- each record bit, each herald, each
+   bit of the final frame -- is a linear function of the frame, so instead of pushing
+   every fault forward through the circuit, the circuit is read once from the end,
+   applying the transpose of each gate.  What it gives, at every position and for
+   every qubit, is a pair of integers whose bits are the outputs an X or a Z there
+   would flip.  A fault is then a lookup and a fault set the XOR of its lookups, at
+   no cost in the length of the circuit.  This is how Stim analyses faults too.  The
+   table is memoised per circuit, which is what makes a loop of single faults over the
+   same gadget (the malignant counts, the Steane residuals) cheap. *)
+
+acceptEitherSpelling[framePropagate, framePropagateBatch, circuitSchedule, circuitIdleQubits,
+    circuitInstructionLayers, circuitGaps, circuitIdleSlots, instructionEngineGates]
 
 frameZero[nq_Integer] := {ConstantArray[0, nq], ConstantArray[0, nq]}
 
-framePropagate[instr_List, nq_Integer, faults_List] := Module[
-    {x, z, out, heralds, byIndex, step, q, c, t, f},
+(* A gate read backwards.  {cx, cz}: for every qubit, the outputs an X (cx) or a Z (cz)
+   just after the gate would flip; this gives the same just before it.  It is the
+   transpose of the gate's action on the frame in the table above. *)
+backGate[{cx_, cz_}, {"R", q_}] := {ReplacePart[cx, q -> 0], ReplacePart[cz, q -> 0]}
+backGate[{cx_, cz_}, {"H", q_}] := {ReplacePart[cx, q -> cz[[q]]], ReplacePart[cz, q -> cx[[q]]]}
+backGate[{cx_, cz_}, {"S" | "Sdg", q_}] := {ReplacePart[cx, q -> BitXor[cx[[q]], cz[[q]]]], cz}
+backGate[{cx_, cz_}, {"V" | "Vdg", q_}] := {cx, ReplacePart[cz, q -> BitXor[cz[[q]], cx[[q]]]]}
+backGate[{cx_, cz_}, {"CNOT", c_, t_}] := {ReplacePart[cx, c -> BitXor[cx[[c]], cx[[t]]]], ReplacePart[cz, t -> BitXor[cz[[t]], cz[[c]]]]}
+backGate[{cx_, cz_}, {"CZ", c_, t_}] := {ReplacePart[cx, {c -> BitXor[cx[[c]], cz[[t]]], t -> BitXor[cx[[t]], cz[[c]]]}], cz}
+backGate[{cx_, cz_}, {"SWAP", a_, b_}] := With[{p = swapPermutation[Length[cx], {{a, b}}]}, {cx[[p]], cz[[p]]}]
+(* a readout adds its own output bit to the X column of its qubit *)
+backGate[{cx_, cz_}, {"M" | "MH", q_, bit_}] := {ReplacePart[cx, q -> BitXor[cx[[q]], 2^bit]], cz}
+backGate[f_, _] := f
 
-    x = ConstantArray[0, nq];
-    z = ConstantArray[0, nq];
-    out = Internal`Bag[];
-    heralds = Internal`Bag[];
-    byIndex = GroupBy[faults, First];
-
-    Do[
-        q = f[[2]];
-        x[[q]] = BitXor[x[[q]], f[[3, 1]]];
-        z[[q]] = BitXor[z[[q]], f[[3, 2]]],
-        {f, Lookup[byIndex, 0, {}]}
-    ];
-
-    Do[
-        step = instr[[i]];
-        Switch[First[step],
-            "R",    q = step[[2]]; x[[q]] = 0; z[[q]] = 0,
-            "H",    q = step[[2]]; {x[[q]], z[[q]]} = {z[[q]], x[[q]]},
-            "S" | "Sdg", q = step[[2]]; z[[q]] = BitXor[z[[q]], x[[q]]],
-            "V",    q = step[[2]]; x[[q]] = BitXor[x[[q]], z[[q]]],
-            "Vdg",  q = step[[2]]; x[[q]] = BitXor[x[[q]], z[[q]]],
-            "CNOT", c = step[[2]]; t = step[[3]];
-                    x[[t]] = BitXor[x[[t]], x[[c]]];
-                    z[[c]] = BitXor[z[[c]], z[[t]]],
-            "CZ",   c = step[[2]]; t = step[[3]];
-                    z[[t]] = BitXor[z[[t]], x[[c]]];
-                    z[[c]] = BitXor[z[[c]], x[[t]]],
-            "SWAP", c = step[[2]]; t = step[[3]];
-                    {x[[c]], x[[t]]} = {x[[t]], x[[c]]};
-                    {z[[c]], z[[t]]} = {z[[t]], z[[c]]},
-            (* A deterministic Pauli gate conjugates every Pauli to itself up to a
-               sign, and signs are dropped here, so it moves no frame bit.  It is
-               still emitted rather than elided: the encoder produces them, and a
-               gate the noise model cannot see is a fault location silently lost. *)
-            "X" | "Z" | "Y", Null,
-            (* a Pauli pushed through T is not a Pauli: refuse rather than drop it *)
-            "T" | "Tdg", Message[QECDetectorModel::nonclifford, First[step], i]; Return[$Failed, Module],
-            "M",    Internal`StuffBag[out, x[[step[[2]]]]],
-            "MH",   Internal`StuffBag[heralds, x[[step[[2]]]]]
-        ];
-        Do[
-            q = f[[2]];
-            x[[q]] = BitXor[x[[q]], f[[3, 1]]];
-            z[[q]] = BitXor[z[[q]], f[[3, 2]]],
-            {f, Lookup[byIndex, i, {}]}
-        ],
-        {i, Length[instr]}
-    ];
-
+(* The columns at every position, 0 (before the circuit) to the end.  The outputs are
+   numbered as bits: the records first, then the heralds, then the final frame's x and
+   z bits, which is what the columns start from at the end of the circuit. *)
+frameSensitivities[instr_List, nq_Integer] := qecMemoKey[frameSensitivities[instr, nq]] = With[
+    {r = Count[instr, {"M", _}], h = Count[instr, {"MH", _}]},
+    {numbered = MapThread[
+        Replace[#1, {{"M", q_} :> {"M", q, #2 - 1}, {"MH", q_} :> {"MH", q, r + #3 - 1}}] &,
+        {instr, Accumulate[Boole[MatchQ[#, {"M", _}]] & /@ instr], Accumulate[Boole[MatchQ[#, {"MH", _}]] & /@ instr]}
+    ]},
     <|
-        "Record" -> Internal`BagPart[out, All],
-        "Heralds" -> Internal`BagPart[heralds, All],
-        "Frame" -> {x, z}
+        "Records" -> r,
+        "Heralds" -> h,
+        "Columns" -> Reverse @ FoldList[backGate, 2^(r + h + {Range[0, nq - 1], Range[nq, 2 nq - 1]}), Reverse[numbered]]
+    |>
+]
+
+(* The outputs one fault {index, qubit, {x, z}, ...} flips.  A fault placed after the
+   end of the circuit (a caller propagating a prefix of a longer one) flips nothing. *)
+faultColumn[s_Association, f_List] /; First[f] < Length[s["Columns"]] := With[{c = s["Columns"][[First[f] + 1]]},
+    BitXor[f[[3, 1]] c[[1, f[[2]]]], f[[3, 2]] c[[2, f[[2]]]]]
+]
+
+faultColumn[_Association, _List] := 0
+
+(* Flipped outputs, one integer per fault set, as 0/1 rows split into the parts. *)
+frameBitRows[effects_List, s_Association, nq_Integer] := With[
+    {rows = integersToBitRows[effects, s["Records"] + s["Heralds"] + 2 nq], r = s["Records"], h = s["Heralds"]},
+    <|
+        "Record" -> rows[[All, 1 ;; r]],
+        "Heralds" -> rows[[All, r + 1 ;; r + h]],
+        "Frame" -> {rows[[All, r + h + 1 ;; r + h + nq]], rows[[All, r + h + nq + 1 ;;]]}
+    |>
+]
+
+(* Every fault set at once: one row per set of the record, heralds and frame. *)
+framePropagateBatch[instr_List, nq_Integer, faultSets_List] := With[
+    {t = FirstPosition[instr, {"T" | "Tdg", _}, None, {1}]},
+    If[ t =!= None,
+        qecMessageFailure[QECDetectorModel::nonclifford, instr[[First[t], 1]], First[t]],
+        With[{s = frameSensitivities[instr, nq]},
+            frameBitRows[(BitXor @@ Prepend[faultColumn[s, #] & /@ #, 0]) & /@ faultSets, s, nq]
+        ]
+    ]
+]
+
+(* One fault set: the first row of the batch. *)
+framePropagate[instr_List, nq_Integer, faults_List] := Replace[framePropagateBatch[instr, nq, {faults}],
+    run_Association :> <|
+        "Record" -> First[run["Record"]],
+        "Heralds" -> First[run["Heralds"]],
+        "Frame" -> {First[run["Frame"][[1]]], First[run["Frame"][[2]]]}
     |>
 ]
 
@@ -353,27 +337,24 @@ framePropagate[instr_List, nq_Integer, faults_List] := Module[
    Layers are lists of instruction indices in emission order, and the layers
    themselves are in time order. *)
 
-circuitSchedule[instr_List, nq_Integer] := Module[
-    {ready = ConstantArray[1, nq], byLayer = <||>, qs, layer},
-    Do[
-        qs = Rest[instr[[i]]];
-        layer = Max[ready[[qs]]];
-        byLayer[layer] = Append[Lookup[byLayer, layer, {}], i];
-        Do[ready[[q]] = layer + 1, {q, qs}],
-        {i, Length[instr]}
-    ];
-    Values[KeySort[byLayer]]
-]
+circuitSchedule[instr_List, nq_Integer, after_Association : <||>] := Values[KeySort[PositionIndex[circuitInstructionLayers[instr, nq, after]]]]
 
 (* The qubits no instruction of a layer touches. *)
 circuitIdleQubits[instr_List, nq_Integer, layer_List] :=
     Complement[Range[nq], Union @@ (Rest[instr[[#]]] & /@ layer)]
 
 (* Which layer each instruction landed in, as a flat list indexed by instruction. *)
-circuitInstructionLayers[instr_List, nq_Integer] := Module[
-    {layers = circuitSchedule[instr, nq], out = ConstantArray[0, Length[instr]]},
-    Do[Do[out[[i]] = L, {i, layers[[L]]}], {L, Length[layers]}];
-    out
+(* The state is {the first free layer of every qubit, the layer of the last
+   instruction}: an instruction goes into the first layer where all its qubits are
+   free, and frees them from the next.  "after" gives, for an instruction that acts on
+   measured outcomes, the earlier instructions that produce them: it cannot come before
+   the layer following the last of those. *)
+circuitInstructionLayers[instr_List, nq_Integer, after_Association : <||>] := Last @ Fold[
+    Function[{state, i}, With[{qs = Rest[instr[[i]]]},
+        {layer = Max[state[[1, qs]], 1 + state[[2, Lookup[after, i, {}]]]]},
+        {ReplacePart[state[[1]], Thread[qs -> layer + 1]], Append[state[[2]], layer]}]],
+    {ConstantArray[1, nq], {}},
+    Range[Length[instr]]
 ]
 
 (* Where an idle fault goes.
@@ -395,14 +376,25 @@ circuitInstructionLayers[instr_List, nq_Integer] := Module[
    2, is idle in layers 3, 4, 5 and 6 and all four anchor at that one instruction.
    That is correct rather than a collapse -- they are four independent chances to
    decohere during a wait that the propagator sees as a single gap, so they stay four
-   separate locations with one shared insertion point. *)
-circuitIdleAnchor[instr_List, layerOf_List, q_Integer, L_Integer] := With[
-    {earlier = Select[
-        Range[Length[instr]],
-        MemberQ[Rest[instr[[#]]], q] && layerOf[[#]] < L &
-    ]},
-    If[earlier === {}, 0, Last[earlier]]
+   separate locations with one shared insertion point.
+
+   So the waits are read off the gaps: for each qubit, the stretches between one
+   instruction on it and the next, as {qubit, {layer, instruction}, {layer, instruction}}.
+   The first gap starts at layer 0 and the last ends one layer past the circuit, both
+   with instruction 0. *)
+circuitGaps[instr_List, nq_Integer, after_Association : <||>] := With[
+    {layerOf = circuitInstructionLayers[instr, nq, after]},
+    {touches = GroupBy[
+        Catenate @ MapThread[Function[{g, layer, i}, {#, layer, i} & /@ Rest[g]], {instr, layerOf, Range[Length[instr]]}],
+        First -> Rest]},
+    Catenate @ Table[
+        {q, #1, #2} & @@@ Partition[Join[{{0, 0}}, Lookup[touches, q, {}], {{Max[layerOf, 0] + 1, 0}}], 2, 1],
+        {q, Join[Keys[touches], Complement[Range[nq], Keys[touches]]]}
+    ]
 ]
+
+(* The waits of one gap, one for each layer strictly inside it, as {anchor, layer, qubit}. *)
+gapWaits[q_Integer, {layer_, anchor_}, {next_, _}] := Table[{anchor, L, q}, {L, layer + 1, next - 1}]
 
 (* Every idle (layer, qubit) of the circuit, as {anchor, layer, qubit}.
 
@@ -411,13 +403,8 @@ circuitIdleAnchor[instr_List, layerOf_List, q_Integer, L_Integer] := With[
    slot into a DEPOLARIZE1 at the same anchor.  If the two computed their own the
    exported circuit could drift from the model it is supposed to cross-check, which
    would break the one thing the bridge is for. *)
-circuitIdleSlots[instr_List, nq_Integer] := With[
-    {layers = circuitSchedule[instr, nq], layerOf = circuitInstructionLayers[instr, nq]},
-    Catenate @ Table[
-        {circuitIdleAnchor[instr, layerOf, q, L], L, q},
-        {L, Length[layers]}, {q, circuitIdleQubits[instr, nq, layers[[L]]]}
-    ]
-]
+circuitIdleSlots[instr_List, nq_Integer] :=
+    SortBy[Catenate[gapWaits @@@ circuitGaps[instr, nq]], {#[[2]], #[[3]]} &]
 
 
 (* ---- handing the circuit to the engine ---- *)
@@ -450,64 +437,3 @@ engineGateInstructions[gates_List, offset_Integer] := Replace[gates, {
     (op_String -> q_Integer) :> {op, q + offset},
     (op_String -> {a_Integer, b_Integer}) :> {op, a + offset, b + offset}
 }, {1}]
-
-
-(* ---- properties ---- *)
-
-$circuitProperties = {
-    "Instructions", "DataQubits", "Ancillas", "Qubits", "Rounds", "Code",
-    "MeasurementCount", "MeasurementLabels", "Depth", "InstructionCount",
-    "GateCounts", "QuantumCircuitOperator", "Diagram", "SyndromeMeasurement", "Properties"
-};
-
-QECSyndromeCircuit[_Association]["Properties"] := $circuitProperties
-
-QECSyndromeCircuit[a_Association]["Instructions"] := a["Instructions"]
-QECSyndromeCircuit[a_Association]["DataQubits"] := a["DataQubits"]
-QECSyndromeCircuit[a_Association]["Ancillas"] := a["Ancillas"]
-QECSyndromeCircuit[a_Association]["Qubits"] := circuitQubitCount[a]
-QECSyndromeCircuit[a_Association]["Rounds"] := a["Rounds"]
-QECSyndromeCircuit[a_Association]["Code"] := QECCode[a["Code"]]
-QECSyndromeCircuit[a_Association]["MeasurementCount"] := a["Rounds"] a["Ancillas"]
-QECSyndromeCircuit[a_Association]["MeasurementLabels"] := circuitMeasurementLabels[a]
-(* Depth is the number of TIME STEPS, from the ASAP schedule -- not the number of
-   instructions, which is what this returned before and is a different quantity
-   entirely (it was the gate count under the wrong name).  The schedule is what
-   idle noise is charged against, so the two must agree on what a step is. *)
-QECSyndromeCircuit[a_Association]["Depth"] :=
-    gadgetDepth[a["Instructions"], circuitQubitCount[a]]
-QECSyndromeCircuit[a_Association]["InstructionCount"] := Length[a["Instructions"]]
-QECSyndromeCircuit[a_Association]["QuantumCircuitOperator"] :=
-    gadgetCircuitOperator[a["Instructions"]]
-QECSyndromeCircuit[a_Association]["Diagram"] := gadgetDiagram[a["Instructions"]]
-QECSyndromeCircuit[a_Association]["GateCounts"] := Counts[First /@ a["Instructions"]]
-(* What the circuit implements, stated as the instrument it implements: one projector
-   per syndrome on the data qubits.  The circuit is one way to realize it; the code
-   owns the object (Operational.wl), so this only delegates. *)
-QECSyndromeCircuit[a_Association]["SyndromeMeasurement"] := QECCode[a["Code"]]["SyndromeMeasurement"]
-
-QECSyndromeCircuit[a_Association][prop_String] := (Message[QECSyndromeCircuit::noprop, prop]; Missing["NotFound", prop])
-
-
-(* ---- formatting ---- *)
-
-QECSyndromeCircuit /: MakeBoxes[obj : QECSyndromeCircuit[a_Association] /; KeyExistsQ[a, "Instructions"], form : (StandardForm | TraditionalForm)] :=
-    BoxForm`ArrangeSummaryBox[
-        QECSyndromeCircuit,
-        obj,
-        BarChart[Values[Counts[First /@ a["Instructions"]]],
-            ChartLabels -> Keys[Counts[First /@ a["Instructions"]]],
-            ImageSize -> {Automatic, 34}, Axes -> False, ChartStyle -> RGBColor[0.15, 0.5, 0.65]],
-        {
-            BoxForm`SummaryItem[{"Data qubits: ", a["DataQubits"]}],
-            BoxForm`SummaryItem[{"Ancillas: ", a["Ancillas"]}],
-            BoxForm`SummaryItem[{"Rounds: ", a["Rounds"]}]
-        },
-        {
-            BoxForm`SummaryItem[{"Instructions: ", Length[a["Instructions"]]}],
-            BoxForm`SummaryItem[{"Measurements: ", a["Rounds"] a["Ancillas"]}],
-            BoxForm`SummaryItem[{"Gate counts: ", Counts[First /@ a["Instructions"]]}]
-        },
-        form,
-        "Interpretable" -> False
-    ]

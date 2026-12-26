@@ -31,7 +31,7 @@ Get[FileNameJoin[{
 
 QECClearCache[];
 
-(* The row functions and helpers that the public QECPauli and QECCode["CSS", ...]
+(* The row functions and helpers that Pauli strings and QECCode["CSS"[...]]
    stand on, in PackageScope since step 5 of the API redesign. *)
 qecPauliVector = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliVector"];
 qecPauliString = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliString"];
@@ -97,29 +97,29 @@ qecEngineAgrees[code_] := Module[{n = code["Qubits"], ref},
 
 VerificationTest[
     Head[QECCode["BitFlipCode"]["SyndromeCircuit"]],
-    QECSyndromeCircuit,
+    QECCircuit,
     TestID -> "QEC-Circuit-head"
 ]
 
 (* ZZI needs no rotation at all: two CNOTs into the ancilla and a measurement. *)
 VerificationTest[
     QECCode["BitFlipCode"]["SyndromeCircuit"]["Instructions"],
-    {{"R", 4}, {"CNOT", 1, 4}, {"CNOT", 2, 4}, {"M", 4},
-     {"R", 5}, {"CNOT", 2, 5}, {"CNOT", 3, 5}, {"M", 5}},
+    {"Reset" -> 4, "CNOT" -> {1, 4}, "CNOT" -> {2, 4}, "Measurement" -> 4,
+     "Reset" -> 5, "CNOT" -> {2, 5}, "CNOT" -> {3, 5}, "Measurement" -> 5},
     TestID -> "QEC-Circuit-bitflip-instructions"
 ]
 
 (* An X-type generator rotates its data qubits with H and back again. *)
 VerificationTest[
     QECCode[{"XXI"}]["SyndromeCircuit"]["Instructions"],
-    {{"R", 4}, {"H", 1}, {"H", 2}, {"CNOT", 1, 4}, {"CNOT", 2, 4}, {"H", 1}, {"H", 2}, {"M", 4}},
+    {"Reset" -> 4, "H" -> 1, "H" -> 2, "CNOT" -> {1, 4}, "CNOT" -> {2, 4}, "H" -> 1, "H" -> 2, "Measurement" -> 4},
     TestID -> "QEC-Circuit-x-type-rotations"
 ]
 
 (* A Y-type generator uses the engine's sqrt(X), which sends Y to Z, and undoes it. *)
 VerificationTest[
     QECCode[{"YY"}]["SyndromeCircuit"]["Instructions"],
-    {{"R", 3}, {"V", 1}, {"V", 2}, {"CNOT", 1, 3}, {"CNOT", 2, 3}, {"Vdg", 1}, {"Vdg", 2}, {"M", 3}},
+    {"Reset" -> 3, "V" -> 1, "V" -> 2, "CNOT" -> {1, 3}, "CNOT" -> {2, 3}, SuperDagger["V"] -> 1, SuperDagger["V"] -> 2, "Measurement" -> 3},
     TestID -> "QEC-Circuit-y-type-rotations"
 ]
 
@@ -137,7 +137,7 @@ VerificationTest[
 ]
 
 VerificationTest[
-    QECCode["SteaneCode"]["SyndromeCircuit", 4]["MeasurementCount"],
+    QECCode["SteaneCode"]["SyndromeCircuit", 4]["Measurements"],
     24,
     TestID -> "QEC-Circuit-measurement-count"
 ]
@@ -156,21 +156,21 @@ VerificationTest[
 
 VerificationTest[
     QECCode["BitFlipCode"]["SyndromeCircuit"]["GateCounts"],
-    <|"R" -> 2, "CNOT" -> 4, "M" -> 2|>,
+    <|"Reset" -> 2, "CNOT" -> 4, "Measurement" -> 2|>,
     TestID -> "QEC-Circuit-gate-counts"
 ]
 
 VerificationTest[
-    QECSyndromeCircuit[QECCode["BitFlipCode"], 0],
-    $Failed,
-    {QECSyndromeCircuit::rounds},
+    FailureQ[QECCode["BitFlipCode"]["SyndromeCircuit", 0]],
+    True,
+    {QECCircuit::rounds},
     TestID -> "QEC-Circuit-bad-rounds"
 ]
 
 VerificationTest[
-    QECCode["BitFlipCode"]["SyndromeCircuit"]["Nonsense"],
-    Missing["NotFound", "Nonsense"],
-    {QECSyndromeCircuit::noprop},
+    MatchQ[QECCode["BitFlipCode"]["SyndromeCircuit"]["Nonsense"], _[_]["Nonsense"]],
+    True,
+    {QECCircuit::undefprop},
     TestID -> "QEC-Circuit-bad-property"
 ]
 
@@ -325,7 +325,7 @@ VerificationTest[
    wrong name: the repetition circuit issues 8 instructions but only needs 6 steps,
    because the second ancilla resets while the first is still being read. *)
 VerificationTest[
-    With[{c = QECSyndromeCircuit[QECCode["Repetition", 3]]},
+    With[{c = QECCode["Repetition"[3]]["SyndromeCircuit"]},
         {c["Depth"], c["InstructionCount"]}
     ],
     {6, 8},
@@ -335,9 +335,9 @@ VerificationTest[
 (* Rounds pipeline, so depth grows by less than one round's worth: 6, 10, 14 and
    not 6, 12, 18.  The instruction count is what grows linearly. *)
 VerificationTest[
-    With[{c = QECCode["Repetition", 3]},
+    With[{c = QECCode["Repetition"[3]]},
         {#["Depth"], #["InstructionCount"]} & /@
-            Table[QECSyndromeCircuit[c, r], {r, 3}]
+            Table[c["SyndromeCircuit", r], {r, 3}]
     ],
     {{6, 8}, {10, 16}, {14, 24}},
     TestID -> "QEC-Circuit-rounds-pipeline-in-depth"
@@ -346,7 +346,7 @@ VerificationTest[
 (* The gap is wide once the X checks bring their Hadamards: Steane runs 60
    instructions in 16 steps, because most of those Hadamards are parallel. *)
 VerificationTest[
-    With[{c = QECSyndromeCircuit[QECCode["SteaneCode"]]},
+    With[{c = QECCode["SteaneCode"]["SyndromeCircuit"]},
         {c["Depth"], c["InstructionCount"], Total[c["GateCounts"]]}
     ],
     {16, 60, 60},
@@ -356,9 +356,74 @@ VerificationTest[
 (* Depth has to agree with the schedule that idle noise is charged against, or the
    exported circuit and the model would be counting different time. *)
 VerificationTest[
-    With[{c = QECSyndromeCircuit[QECCode["SteaneCode"], 2]},
+    With[{c = QECCode["SteaneCode"]["SyndromeCircuit", 2]},
         c["Depth"] === Length[qecSchedule[c["Instructions"], c["Qubits"]]]
     ],
     True,
     TestID -> "QEC-Circuit-depth-agrees-with-the-schedule"
+]
+
+
+(* ---- the exported memory experiment ----
+
+   A memory experiment in a basis starts in a +1 eigenstate of that basis's
+   logical operator, so that with no noise every detector and the logical readout
+   are deterministic.  The X memory must therefore prepare logical |+>, not the
+   logical |0> the Z memory prepares. *)
+qecStimEncoding = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`stimEncodingGates"];
+qecLogicals = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`codeLogicalVectors"];
+qecPauliStr = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliString"];
+
+VerificationTest[
+    Table[
+        With[{a = First[code]},
+            With[{state = Wolfram`QuantumFramework`PauliStabilizer[a["Qubits"]]["ApplyCircuit", qecStimEncoding[a, basis]]},
+                AllTrue[
+                    Join[qecPauliStr /@ MapThread[Append, {a["CheckMatrix"], a["Phases"]}], qecPauliStr /@ qecLogicals[a][basis]],
+                    state["Expectation", #] === 1 &]]],
+        {code, {QECCode["Surface"[3]], QECCode["SteaneCode"], QECCode["BitFlipCode"]}}, {basis, {"X", "Z"}}],
+    {{True, True}, {True, True}, {True, True}},
+    TestID -> "QEC-13-memory-prepares-the-basis-eigenstate"
+]
+
+(* Rates are written as decimals Stim reads, 1.e-8 rather than 1.*^-8. *)
+VerificationTest[
+    With[{s = QECCircuit[QECCode["Surface"[3]], "Circuit"[1/10^8], 1]["Stim"]},
+        {StringContainsQ[s, "*^"], StringContainsQ[s, "(1.e-8)"]}],
+    {False, True},
+    TestID -> "QEC-13-small-rate-written-as-a-decimal"
+]
+
+(* A failed noise model is passed on by the Stim writer. *)
+VerificationTest[
+    FailureQ[QECCircuit[QECCode["BitFlipCode"], "Circuit"[qecP] /. qecP -> 2, 1]],
+    True,
+    {QECCode::circuitprob},
+    TestID -> "QEC-10-stim-passes-on-a-failed-model"
+]
+
+
+(* Two rounds of syndrome measurement on an encoded state with no faults, followed on the
+   stabilizer state itself, since faults carried as frames have no signs.  Each round has
+   its own ancillas, which stand for the reset ones.  Every ancilla ends in the state its
+   generator's sign says, Z = -1 for a negative generator, in both rounds alike, and the
+   encoded state is left as it was. *)
+qecSignedMemory[code_] := With[
+    {n = code["Qubits"], m = code["StabilizerCount"], gates = qecEngineGates[code["SyndromeCircuit"]["Instructions"]]},
+    {nq = n + 2 m, second = gates /. (op_ -> q_) :> (op -> (q /. i_Integer /; i > n :> i + m))},
+    {state = Symbol[qecScope <> "applyGates"][PauliStabilizer[nq], Join[
+        qecEngineGates[Symbol[qecScope <> "codeEncodedZeroInstructions"][First[code], 0]], gates, second]]},
+    {
+        Table[state["Expectation", StringInsert[StringRepeat["I", nq - 1], "Z", n + i]], {i, 2 m}] === Join[code["Signs"], code["Signs"]],
+        AllTrue[code["Generators"], state["Expectation", # <> StringRepeat["I", 2 m]] === 1 &],
+        Union[code["Signs"]]
+    }
+]
+
+VerificationTest[
+    qecSignedMemory /@ {
+        QECCode[{"-ZZI", "IZZ"}], QECCode[{"-XXI", "-IXX"}], QECCode[{"XZZXI", "-IXZZX", "XIXZZ", "-ZXIXZ"}],
+        QECCode[MapAt["-" <> # &, QECCode["SteaneCode"]["Generators"], {{1}, {5}}]], QECCode["SteaneCode"]},
+    {{True, True, {-1, 1}}, {True, True, {-1}}, {True, True, {-1, 1}}, {True, True, {-1, 1}}, {True, True, {1}}},
+    TestID -> "QEC-Circuit-memory-with-negative-generators"
 ]

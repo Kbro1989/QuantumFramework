@@ -6,19 +6,25 @@ PackageExport[QECDetectorModel]
 
 PackageScope[detectorData]
 PackageScope[demExactReport]
+PackageScope[demTableReport]
+PackageScope[nearTieCount]
 PackageScope[codeDetectorModel]
+PackageScope[demReach]
+PackageScope[patternsRefusal]
+PackageScope[ratesValidQ]
+PackageScope[ratesChecked]
+PackageScope[demCodeFreeQ]
+PackageScope[demRestrictBasis]
 PackageScope[circuitFaultMechanisms]
 PackageScope[idleMechanisms]
 PackageScope[circuitMechanisms]
-PackageScope[faultEffect]
+PackageScope[faultEffectsBatch]
 PackageScope[recordDetectors]
 PackageScope[codeExtraction]   (* Measurement.wl *)
 PackageScope[$codeExtractions] (* Measurement.wl *)
 PackageScope[recordSyndromes]  (* Measurement.wl *)
 PackageScope[roundLength]
 PackageScope[defaultRounds]
-PackageScope[$oneQubitPaulis]
-PackageScope[$twoQubitPaulis]
 
 
 (* ============================================================================ *)
@@ -107,19 +113,13 @@ PackageScope[$twoQubitPaulis]
 (* read them.                                                                     *)
 (* ============================================================================ *)
 
-QECDetectorModel::usage = "QECDetectorModel[code, noise] gives the detector error model of a code under a phenomenological or circuit-level noise model, over the default number of rounds.\nQECDetectorModel[code, noise, r] uses r rounds of syndrome extraction followed by one noiseless readout.\nEach row is an elementary fault, with the detectors it fires and the logical observables it flips.\ndem[prop] gives a property; dem[\"Properties\"] lists them.";
+QECDetectorModel::usage = "QECDetectorModel[code, noise] gives the detector error model of a code under a phenomenological or circuit-level noise model, over the default number of rounds.\nQECDetectorModel[code, noise, r] uses r rounds of syndrome extraction followed by one noiseless readout.\nEach row is an elementary fault, with the detectors it fires and the logical observables it flips.\ndem[\"LogicalErrorRate\"] gives the exact rate of the model's own decoder; dem[\"LogicalErrorRate\", dec] gives that of dec, a QECDecoder, a decoder name, or a table from detector patterns to observable flips.\ndem[prop] gives a property; dem[\"Properties\"] lists them.";
 
-QECDetectorModel::level = "A detector model needs a phenomenological or circuit-level noise model; this one is `1`. Use QECNoiseModel[name, p, \"MeasurementError\" -> q] or QECNoiseModel[\"Circuit\", p].";
-QECDetectorModel::rounds = "The number of rounds must be a positive integer; got `1`.";
-QECDetectorModel::extraction = "\"Extraction\" -> `1` is not a known syndrome extraction; the choices are `2`. \"BareAncilla\" is the non-fault-tolerant circuit of Got26 sec. 12.1.1; \"Transversal\" measures each check through a verified cat state instead.";
-QECDetectorModel::noprop = "`1` is not a property of QECDetectorModel. Use dem[\"Properties\"] for the list.";
+QECDetectorModel::table = "A decoder table maps detector patterns (0/1 lists of length `1`, or their integers) to observable flips (0/1 lists of length `2`, or their integers).";
+QECDetectorModel::othermodel = "The decoder was built for a different detector model.";
 
 
 (* ---- elementary faults ---- *)
-
-$oneQubitPaulis = {{1, 0}, {1, 1}, {0, 1}};
-
-$twoQubitPaulis = DeleteCases[Tuples[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, 2], {{0, 0}, {0, 0}}];
 
 roundLength[a_Association, rounds_Integer] := Length[codeCircuitInstructions[a, rounds]] / rounds
 
@@ -127,53 +127,48 @@ roundLength[a_Association, rounds_Integer] := Length[codeCircuitInstructions[a, 
    "Location" -> label|>.  Faults are placed *after* the instruction at the given
    index; index 0 is before the circuit starts. *)
 
-circuitMechanisms[instr_List, rates_Association] := Catenate @ Table[
-    With[{op = instr[[i, 1]]},
-        Which[
-            MemberQ[$circuitOneQubitOps, op],
-                Table[<|
-                    "Faults" -> {{i, instr[[i, 2]], p}},
-                    "Probability" -> rates["OneQubit"] / 3,
-                    "Location" -> {"OneQubit", i}
-                |>, {p, $oneQubitPaulis}],
+circuitMechanisms[instr_List, rates_Association] :=
+    Catenate @ MapIndexed[instructionMechanisms[#1, First[#2], rates] &, instr]
 
-            MemberQ[$circuitTwoQubitOps, op],
-                Table[<|
-                    "Faults" -> {{i, instr[[i, 2]], pp[[1]]}, {i, instr[[i, 3]], pp[[2]]}},
-                    "Probability" -> rates["TwoQubit"] / 15,
-                    "Location" -> {"TwoQubit", i}
-                |>, {pp, $twoQubitPaulis}],
-
-            (* Placed before the measurement, so it flips the record and is then
-               wiped by the next reset: a classical readout error. *)
-            MemberQ[$circuitMeasureOps, op],
-                {<|
-                    "Faults" -> {{i - 1, instr[[i, 2]], {1, 0}}},
-                    "Probability" -> rates["Measurement"],
-                    "Location" -> {"Measurement", i}
-                |>},
-
-            op === "R",
-                {<|
-                    "Faults" -> {{i, instr[[i, 2]], {1, 0}}},
-                    "Probability" -> rates["Reset"],
-                    "Location" -> {"Reset", i}
-                |>},
-
-            True, {}
-        ]
-    ],
-    {i, Length[instr]}
+(* The ways one instruction, the i-th, can fail, by its kind. *)
+instructionMechanisms[{op_, q_, ___}, i_Integer, rates_Association] /; MemberQ[$circuitOneQubitOps, op] := Table[
+    <|"Faults" -> {{i, q, p}}, "Probability" -> depolarizingWeight[rates["OneQubit"], 1], "Location" -> {"OneQubit", i}|>,
+    {p, $oneQubitPaulis}
 ]
 
-(* Phenomenological: the data is hit between rounds and the readout can lie, but
-   the extraction itself is treated as a black box.  The data faults sit at the
-   instruction index just before each round begins. *)
-phenomenologicalMechanisms[instr_List, a_Association, noise_Association, rounds_Integer] := Module[
-    {n = a["Qubits"], len, probs, q},
-    len = Length[instr] / rounds;
-    probs = noise["Probabilities"];
-    q = noiseMeasurementError[noise];
+instructionMechanisms[{op_, c_, t_, ___}, i_Integer, rates_Association] /; MemberQ[$circuitTwoQubitOps, op] := Table[
+    <|"Faults" -> {{i, c, pp[[1]]}, {i, t, pp[[2]]}}, "Probability" -> depolarizingWeight[rates["TwoQubit"], 2], "Location" -> {"TwoQubit", i}|>,
+    {pp, $twoQubitPaulis}
+]
+
+(* A WRONG READING of the measurement at index i: an X just before it, which flips the record
+   and is then wiped by the next reset. *)
+wrongReading[i_Integer, qubit_Integer] := {{i - 1, qubit, {1, 0}}}
+
+instructionMechanisms[{op_, q_, ___}, i_Integer, rates_Association] /; MemberQ[$circuitMeasureOps, op] :=
+    {<|"Faults" -> wrongReading[i, q], "Probability" -> rates["Measurement"], "Location" -> {"Measurement", i}|>}
+
+instructionMechanisms[{"R", q_, ___}, i_Integer, rates_Association] :=
+    {<|"Faults" -> {{i, q, {1, 0}}}, "Probability" -> rates["Reset"], "Location" -> {"Reset", i}|>}
+
+instructionMechanisms[_, _Integer, _Association] := {}
+
+(* Phenomenological: the data is hit between rounds and a check result can be wrong,
+   but the extraction itself is treated as a black box.  The data faults sit at the
+   instruction index just before each round begins.
+
+   The rate q is that of one wrong check result, one independent flip per check and
+   round.  A check read through a cat state is the parity of several measurements, and
+   flipping one of them flips it; the measurements that verify the cat are part of the
+   black box and are never wrong at this level.  The blocks give the number of
+   measurements behind each check of a round. *)
+phenomenologicalMechanisms[instr_List, a_Association, noise_Association, rounds_Integer] :=
+    phenomenologicalMechanisms[instr, a, noise, rounds, ConstantArray[1, Count[instr, {"M", ___}] / rounds]]
+
+phenomenologicalMechanisms[instr_List, a_Association, noise_Association, rounds_Integer, blocks_List] := With[
+    {len = Length[instr] / rounds, probs = noise["Probabilities"],
+     (* the first measurement of every check, in every round *)
+     reads = First /@ TakeList[Flatten[Position[instr, {"M", ___}, {1}, Heads -> False]], Join @@ ConstantArray[blocks, rounds]]},
     Join[
         Flatten[Table[
             <|
@@ -181,27 +176,27 @@ phenomenologicalMechanisms[instr_List, a_Association, noise_Association, rounds_
                 "Probability" -> probs[[k + 1]],
                 "Location" -> {"Data", r, qubit}
             |>,
-            {r, rounds}, {qubit, n}, {k, 3}
+            {r, rounds}, {qubit, a["Qubits"]}, {k, 3}
         ], 2],
         Table[
             <|
-                "Faults" -> {{i - 1, instr[[i, 2]], {1, 0}}},
-                "Probability" -> q,
+                "Faults" -> wrongReading[i, instr[[i, 2]]],
+                "Probability" -> noiseMeasurementError[noise],
                 "Location" -> {"Measurement", i}
             |>,
-            {i, Select[Range[Length[instr]], MemberQ[$circuitMeasureOps, instr[[#, 1]]] &]}
+            {i, reads}
         ]
     ]
 ]
 
 (* Idle: a qubit that no instruction of a time step touches is waiting, and a
    waiting qubit decoheres.  One location per (layer, qubit), the three Paulis as its
-   mutually exclusive outcomes, and the fault anchored by circuitIdleAnchor -- after
+   mutually exclusive outcomes, and the fault anchored by circuitIdleSlots -- after
    the last instruction touching that qubit in an earlier layer, or at index 0 when
    none has run yet.  See the note there for why "the end of the layer" is the wrong
    anchor: the instruction list is not ordered by layer.
 
-   Emitted only when the idle rate is not literally zero.  With Idle -> 0 (the
+   Emitted only when the idle rate is not zero.  With Idle -> 0 (the
    default) this returns {} rather than a list of zero-probability rows, so the
    mechanism list, the detector model and every number downstream are bit-for-bit
    what they were before this existed.  A symbolic rate is never zero structurally,
@@ -210,77 +205,68 @@ phenomenologicalMechanisms[instr_List, a_Association, noise_Association, rounds_
    Ancilla idles are emitted too and mostly disappear in codeDetectorModel's filter,
    since a reset wipes them; the ones that survive fall between an ancilla's R and
    its M, act as readout errors, and belong in the model. *)
-idleMechanisms[instr_List, nq_Integer, rates_Association] := If[
-    rates["Idle"] === 0,
-    {},
-    Catenate[
-        Function[slot,
-            Table[
-                <|
-                    "Faults" -> {{slot[[1]], slot[[3]], pauli}},
-                    "Probability" -> rates["Idle"] / 3,
-                    "Location" -> {"Idle", slot[[2]], slot[[3]]}
-                |>,
-                {pauli, $oneQubitPaulis}
-            ]
-        ] /@ circuitIdleSlots[instr, nq]
-    ]
+idleMechanisms[_List, _Integer, rates_Association] /; zeroRateQ[rates["Idle"]] := {}
+
+idleMechanisms[instr_List, nq_Integer, rates_Association] := Catenate[
+    Function[slot,
+        Table[
+            <|
+                "Faults" -> {{slot[[1]], slot[[3]], pauli}},
+                "Probability" -> depolarizingWeight[rates["Idle"], 1],
+                "Location" -> {"Idle", slot[[2]], slot[[3]]}
+            |>,
+            {pauli, $oneQubitPaulis}
+        ]
+    ] /@ circuitIdleSlots[instr, nq]
 ]
+
+acceptEitherSpelling[circuitMechanisms, phenomenologicalMechanisms, idleMechanisms];
 
 (* The three-argument form is the bare-ancilla circuit, which is what every caller
    meant before an extraction could be chosen. *)
 circuitFaultMechanisms[a_Association, noise_Association, rounds_Integer] :=
     circuitFaultMechanisms[a, noise, rounds, codeExtraction[a, rounds, "BareAncilla"]]
 
-circuitFaultMechanisms[a_Association, noise_Association, rounds_Integer, ex_Association] := With[
-    {instr = ex["Instructions"], nq = ex["Qubits"]},
-    Switch[noiseLevel[noise],
-        "Circuit",
-            With[{rates = noiseCircuitRates[noise]},
-                Join[circuitMechanisms[instr, rates], idleMechanisms[instr, nq, rates]]
-            ],
-        _, phenomenologicalMechanisms[instr, a, noise, rounds]
+circuitFaultMechanisms[a_Association, noise_Association, rounds_Integer, ex_Association] /; noiseLevel[noise] === "Circuit" :=
+    With[{instr = ex["Instructions"], rates = noiseCircuitRates[noise]},
+        Join[circuitMechanisms[instr, rates], idleMechanisms[instr, ex["Qubits"], rates]]
     ]
-]
+
+circuitFaultMechanisms[a_Association, noise_Association, rounds_Integer, ex_Association] :=
+    phenomenologicalMechanisms[ex["Instructions"], a, noise, rounds, ex["BlockSizes"]]
 
 
 (* ---- what a fault does ---- *)
 
-(* Detector vector of a measurement record: first round bare, later rounds
+(* Detector vector of a syndrome record: first round bare, later rounds
    differenced, and a final difference against the noiseless readout of whatever
    Pauli survives on the data. *)
-recordDetectors[record_List, finalSyndrome_List, m_Integer, rounds_Integer] := Join[
-    record[[1 ;; m]],
-    Catenate @ Table[
-        BitXor[record[[(r - 1) m + 1 ;; r m]], record[[(r - 2) m + 1 ;; (r - 1) m]]],
-        {r, 2, rounds}
-    ],
-    BitXor[finalSyndrome, record[[(rounds - 1) m + 1 ;; rounds m]]]
+recordDetectors[record_List, finalSyndrome_List, m_Integer, rounds_Integer] := With[
+    {blocks = Partition[record[[;; rounds m]], m]},
+    Join[First[blocks], Flatten[BitXor[Rest[blocks], Most[blocks]]], BitXor[finalSyndrome, Last[blocks]]]
 ]
 
-(* The residual data Pauli, read through the code's label matrix: the first m bits
-   are the syndrome a perfect final round would see, the rest are the logical class,
-   i.e. which logical operators the survivor anticommutes with. *)
-faultEffect[a_Association, instr_List, nq_Integer, m_Integer, rounds_Integer, faults_List] :=
-    faultEffect[a, instr, nq, m, rounds, faults, ConstantArray[1, m]]
+(* What each set of faults does, {detectors, logical flips, heralds} for each set.  All
+   the sets go through the circuit in one pass, as the bits of wide integers.
 
-(* The block sizes say how many record bits each generator contributes, so that an
-   extraction whose readout is several bits per check reduces to a syndrome before
-   the detectors are taken.  One bit per block is the identity, which is the
-   bare-ancilla case. *)
-faultEffect[a_Association, instr_List, nq_Integer, m_Integer, rounds_Integer,
-    faults_List, blocks_List] := Module[
-    {run, x, z, labels},
-    run = framePropagate[instr, nq, faults];
-    {x, z} = run["Frame"];
-    labels = Mod[Join[x[[1 ;; a["Qubits"]]], z[[1 ;; a["Qubits"]]]] . Transpose[codeLabelMatrix[a]], 2];
-    {
-        recordDetectors[recordSyndromes[run["Record"], blocks, rounds], labels[[1 ;; m]], m, rounds],
-        labels[[m + 1 ;; -1]],
-        (* heralds need no differencing: a verification check reads 0 when nothing goes
-           wrong, so the raw outcome already is the "something is wrong" bit *)
-        run["Heralds"]
-    }
+   The Pauli a set leaves on the data is read through the code's label matrix: the first
+   m bits are the syndrome a perfect final round would see, the rest are the logical
+   class, i.e. which logical operators the survivor anticommutes with.  The block sizes
+   say how many measurements each generator has in a round, whose parity is its syndrome
+   bit.  Heralds need no differencing: a verification check reads 0 when nothing goes
+   wrong, so the raw outcome already is the "something is wrong" bit. *)
+faultEffectsBatch[_Association, _List, _Integer, _Integer, _Integer, {}, _List] := {}
+
+faultEffectsBatch[a_Association, instr_List, nq_Integer, m_Integer, rounds_Integer, faultSets_List, blocks_List] := Replace[
+    framePropagateBatch[instr, nq, faultSets],
+    run_Association :> With[
+        {frame = run["Frame"]},
+        {labels = codeErrorLabels[a, Join[frame[[1, All, ;; a["Qubits"]]], frame[[2, All, ;; a["Qubits"]]], 2]]},
+        MapThread[
+            {recordDetectors[recordSyndromes[#1, blocks, rounds], #2[[;; m]], m, rounds], #2[[m + 1 ;;]], #3} &,
+            {run["Record"], labels, run["Heralds"]}
+        ]
+    ]
 ]
 
 
@@ -294,7 +280,7 @@ faultEffect[a_Association, instr_List, nq_Integer, m_Integer, rounds_Integer,
    kept and is the interesting one -- it is an undetectable logical fault, and its
    lowest weight is the circuit-level distance.
 
-   And faults the channel cannot actually produce, i.e. probability literally zero:
+   And faults the channel cannot actually produce, i.e. probability zero, exact or decimal:
    bit-flip noise never makes a Y or a Z.  These matter more than they look, because
    the minimum-weight decoder does not read probabilities -- a zero-probability row
    left in the table can claim a detector pattern that a real fault should have had,
@@ -304,43 +290,37 @@ codeDetectorModel[a_Association, noise_Association, rounds_Integer] :=
     codeDetectorModel[a, noise, rounds, "BareAncilla"]
 
 codeDetectorModel[a_Association, noise_Association, rounds_Integer, mode_String] :=
-    codeDetectorModel[a, noise, rounds, mode] = Module[
-    {ex, instr, nq, m, blocks, mechanisms, effects, keep},
-
-    ex = codeExtraction[a, rounds, mode];
-    instr = ex["Instructions"];
-    nq = ex["Qubits"];
-    blocks = ex["BlockSizes"];
-    m = codeStabilizerCount[a];
-
-    mechanisms = circuitFaultMechanisms[a, noise, rounds, ex];
-    effects = faultEffect[a, instr, nq, m, rounds, #["Faults"], blocks] & /@ mechanisms;
-
-    (* A row that only trips a herald is NOT effectless: it discards the shot, which is
-       an outcome the rate has to account for.  So the filter looks at all three. *)
-    keep = Select[
-        Range[Length[mechanisms]],
-        mechanisms[[#, "Probability"]] =!= 0 &&
-            ! (AllTrue[effects[[#, 1]], # === 0 &] && AllTrue[effects[[#, 2]], # === 0 &] &&
-               AllTrue[effects[[#, 3]], # === 0 &]) &
-    ];
-
-    <|
-        "DetectorMatrix" -> effects[[keep, 1]],
-        "ObservableMatrix" -> effects[[keep, 2]],
-        "HeraldMatrix" -> effects[[keep, 3]],
-        "Heralds" -> Count[instr, {"MH", ___}],
-        "Probabilities" -> Lookup[mechanisms[[keep]], "Probability"],
-        "Locations" -> Lookup[mechanisms[[keep]], "Location"],
-        "Detectors" -> (rounds + 1) m,
-        "Observables" -> 2 codeLogicalQubits[a],
-        "Rounds" -> rounds,
-        "Checks" -> m,
-        "Code" -> a,
-        "Noise" -> noise,
-        "Extraction" -> mode
-    |>
+    qecMemoKey[codeDetectorModel[a, noise, rounds, mode]] = With[
+    {ex = codeExtraction[a, rounds, mode], m = codeStabilizerCount[a]},
+    {mechanisms = circuitFaultMechanisms[a, noise, rounds, ex]},
+    Replace[
+        faultEffectsBatch[a, ex["Instructions"], ex["Qubits"], m, rounds, Lookup[mechanisms, "Faults", {}], ex["BlockSizes"]],
+        effects_List :> With[
+            {keep = Pick[Range[Length[mechanisms]], MapThread[effectfulQ, {Lookup[mechanisms, "Probability", {}], effects}]]},
+            <|
+                "DetectorMatrix" -> effects[[keep, 1]],
+                "ObservableMatrix" -> effects[[keep, 2]],
+                "HeraldMatrix" -> effects[[keep, 3]],
+                "Heralds" -> Count[ex["Instructions"], {"MH", ___}],
+                (* the default matters when nothing is kept: Lookup reads an empty list
+                   as an empty association, not as a list of none *)
+                "Probabilities" -> Lookup[mechanisms[[keep]], "Probability", {}],
+                "Locations" -> Lookup[mechanisms[[keep]], "Location", {}],
+                "Detectors" -> (rounds + 1) m,
+                "Observables" -> 2 codeLogicalQubits[a],
+                "Rounds" -> rounds,
+                "Checks" -> m,
+                "Code" -> a,
+                "Noise" -> noise,
+                "Extraction" -> mode
+            |>
+        ]
+    ]
 ]
+
+(* A row that only trips a herald is NOT effectless: it discards the shot, which is
+   an outcome the rate has to account for.  So the filter looks at all three. *)
+effectfulQ[p_, effect_List] := ! zeroRateQ[p] && ! AllTrue[Flatten[effect], # === 0 &]
 
 
 (* ---- construction ---- *)
@@ -360,26 +340,77 @@ codeDetectorModel[a_Association, noise_Association, rounds_Integer, mode_String]
    be a majority."  That criterion buys the ECRP and ECCP; this default buys a
    memory experiment whose time and space directions are equally protected.  Two
    different questions, and "Rounds" is there to ask either. *)
-defaultRounds[a_Association] := With[{d = codeDistance[a]}, If[IntegerQ[d] && d > 0, d, 1]]
+defaultRounds[a_Association] := Replace[codeDistance[a], {d_Integer ? Positive :> d, _ -> 1}]
 
-Options[QECDetectorModel] = {"Extraction" -> "BareAncilla"};
+Options[QECDetectorModel] = {"Extraction" -> "BareAncilla", "Basis" -> All};
 
-QECDetectorModel[QECCode[a_Association], noise_QECNoiseModel, opts : OptionsPattern[]] :=
-    QECDetectorModel[QECCode[a], noise, defaultRounds[a], opts]
+(* A model is checked again whenever it is evaluated, so one whose rates were made
+   impossible by substitution, as dem /. p -> 2, is refused with the reason its noise
+   gives.  The noise record is what is checked, not the rows: outcomes that do nothing
+   are not among the rows, yet they count towards what a location can add up to. *)
+QECDetectorModel[a_Association] /; ! ratesValidQ[a] := ratesChecked[modelAgain, a]
 
-QECDetectorModel[QECCode[a_Association], QECNoiseModel[noise_Association], rounds_,
-    opts : OptionsPattern[]] := With[{mode = OptionValue["Extraction"]},
-    Which[
-        ! (IntegerQ[rounds] && rounds > 0),
-            Message[QECDetectorModel::rounds, rounds]; $Failed,
-        noiseLevel[noise] === "CodeCapacity",
-            Message[QECDetectorModel::level, "code-capacity"]; $Failed,
-        ! MemberQ[$codeExtractions, mode],
-            Message[QECDetectorModel::extraction, mode, $codeExtractions]; $Failed,
-        True,
-            QECDetectorModel[codeDetectorModel[a, noise, rounds, mode]]
-    ]
+(* the same experiment with the noise the record now holds, its faults worked out afresh *)
+modelAgain[a_Association] := QECDetectorModel[QECCode[a["Code"]], a["Noise"], a["Rounds"],
+    "Extraction" -> a["Extraction"], "Basis" -> Lookup[a, "Basis", All]]
+
+(* The rates of any record that carries a noise model ("Noise") or the one rate of a
+   circuit read from Stim ("Rate"): whether they are possible, and when they are not, the
+   object with the rounding of its noise taken out, or the refusal. *)
+ratesValidQ[a_Association] :=
+    (! AssociationQ[Lookup[a, "Noise"]] || noiseValidQ[a["Noise"]]) && probabilityQ[Lookup[a, "Rate", 0]]
+
+ratesChecked[head_, a_Association] := If[probabilityQ[Lookup[a, "Rate", 0]],
+    Replace[noiseRecord[a["Noise"]], n_Association :> head[Append[a, "Noise" -> n]]],
+    qecMessageFailure[QECCircuit::rate, a["Rate"]]
 ]
+
+QECDetectorModel[code_QECCode, spec_ ? noiseQ, opts : OptionsPattern[]] := QECDetectorModel[code, spec, defaultRounds[First[code]], opts]
+
+QECDetectorModel[QECCode[a_Association], spec_ ? noiseQ, rounds : Except[_Rule | _RuleDelayed], opts : OptionsPattern[]] := With[
+    {mode = OptionValue["Extraction"], basis = OptionValue["Basis"]},
+    withNoise[spec, Function[noise, Replace[memoryRefusal[a, noise, rounds, mode, basis], None :>
+        QECDetectorModel[demRestrictBasis[codeDetectorModel[a, noise, rounds, mode], basis]]]]]
+]
+
+
+(* ---- a memory in one basis ---- *)
+
+(* A memory experiment is usually run in one basis: prepare |0_L>, measure Zbar at the
+   end, and decode the Z checks only (or the same with X).  On a CSS code that is a
+   marginal of the full model, and an exact one: keep the Zbar observables and the
+   detectors of the Z checks, project every row onto them, drop the rows left empty.
+   The rate it gives is that of a decoder that reads one basis -- a Y fault's X part is
+   decoded without the hint its Z part leaves on the other checks, which is also what
+   matching on a split graph does.
+
+   It halves the bits the exact route has to cover, and that is what puts the exact
+   rate of d = 5 within reach: 2 x 24 + 2 = 50 bits for one round in both bases, but
+   24 + 1 = 25 in one. *)
+demRestrictBasis[a_Association, All] := a
+
+demRestrictBasis[a_Association, basis : "X" | "Z"] := qecMemoKey[demRestrictBasis[a, basis]] = With[
+    {m = a["Checks"], k = a["Observables"] / 2},
+    (* the checks of the kept type *)
+    {keep = Flatten[Position[codeCheckTypes[a["Code"]], basis]],
+     obs = If[basis === "X", Range[k], Range[k + 1, 2 k]]},
+    {dets = Flatten[Table[b m + keep, {b, 0, a["Rounds"]}]]},
+    {dm = matrixColumns[a["DetectorMatrix"], dets], om = matrixColumns[a["ObservableMatrix"], obs], hm = a["HeraldMatrix"]},
+    {rows = Select[Range[Length[dm]], MemberQ[dm[[#]], 1] || MemberQ[om[[#]], 1] || MemberQ[hm[[#]], 1] &]},
+    Join[a, <|
+        "DetectorMatrix" -> dm[[rows]],
+        "ObservableMatrix" -> om[[rows]],
+        "HeraldMatrix" -> hm[[rows]],
+        "Probabilities" -> a["Probabilities"][[rows]],
+        "Locations" -> a["Locations"][[rows]],
+        "Detectors" -> Length[dets],
+        "Observables" -> k,
+        "Basis" -> basis
+    |>]
+]
+
+matrixColumns[{}, _] := {}
+matrixColumns[mat_List, cols_List] := mat[[All, cols]]
 
 
 (* ---- properties ---- *)
@@ -388,44 +419,61 @@ $detectorProperties = {
     "DetectorMatrix", "ObservableMatrix", "HeraldMatrix", "Probabilities", "Locations",
     "Detectors", "Observables", "Heralds", "Rounds", "Checks", "Faults", "Code", "Noise",
     "LocationCounts", "UndetectableFaults", "DetectorRates", "ObservableRates",
-    "HeraldRates", "PostSelectedQ", "Extraction",
-    "LogicalErrorRate", "Acceptance", "Failure", "StimString", "Properties"
+    "HeraldRates", "PostSelectedQ", "Extraction", "Basis",
+    "LogicalErrorRate", "Acceptance", "Failure", "Stim", "Properties"
 };
 
 (* How often each detector fires, exactly.  A detector fires when an odd number of
-   the mechanisms touching it fire, and odd-parity probabilities multiply through
-   the (1 - 2p) form, one factor per independent location:
+   the mechanisms touching it fire.  In closed form, one factor per independent location:
 
        P(odd) = (1 - prod_locations (1 - 2 sum_(i in location, i touches d) p_i)) / 2
 
    the inner sum being over the mutually exclusive outcomes of that one location.
    Exact, symbolic if the rates are, and the natural quantity to check an external
-   simulator against: it is basis-free and every detector is a separate test. *)
+   simulator against: it is basis-free and every detector is a separate test.
+
+   For numbers the even and odd probabilities are carried from location to location
+   instead, by sums of products of probabilities.  Nothing is subtracted from one at the
+   end, so a very small rate keeps all its digits. *)
+(* ONE LOCATION ADDED to the distribution v over the effects x of the faults so far: nothing
+   happens with probability rest, and outcome i, of effect keys[[i]], with probability
+   ps[[i]],
+
+       P'[x] = rest P[x] + sum_i ps_i P[x xor keys_i] .
+
+   Every exact route adds its locations by this step; red reduces each term, for modular
+   arithmetic. *)
+convolutionStep[v_, rest_, keys_, ps_, red_ : Identity] := With[{r = Range[0, Length[v] - 1]},
+    red[rest v + Total[MapThread[red[#2 v[[BitXor[r, #1] + 1]]] &, {keys, ps}]]]]
+
+(* THE PARITY OF INDEPENDENT FAULTS: {even, odd} after one more location whose outcomes that
+   count have probability s, given as {1 - s, s}.  Only positive terms are added. *)
+oddEvenStep[{even_, odd_}, {none_, s_}] := {even none + odd s, even s + odd none}
+
+(* The parity of all of them.  Exact symbolic rates give the product (1 - prod_i (1 - 2 s_i)) / 2.
+   Beside decimals that difference would lose a small number put in for a symbol, so there the
+   numeric rates are put together first, and m equal symbolic ones as a sum over their odd and
+   even subsets.  Each different rate doubles that expression, so it is kept to six of them. *)
 oddParityRate[a_Association, column_List] := With[
-    {p = a["Probabilities"]},
-    (1 - Product[
-        1 - 2 Total[p[[Select[rows, column[[#]] === 1 &]]]],
-        {rows, demGroups[a]}
-    ]) / 2
+    {rates = Function[rows, Total[a["Probabilities"][[Select[rows, column[[#]] === 1 &]]]]] /@ demGroups[a]},
+    {numeric = Fold[oddEvenStep, {1, 0}, {1 - #, #} & /@ Select[rates, NumericQ]], symbolic = Tally[Select[rates, ! NumericQ[#] &]]},
+    If[ symbolic === {} || decimalQ[rates] && Length[symbolic] <= 6,
+        Last @ Fold[oddEvenStep, numeric, equalParity @@@ symbolic],
+        With[{s = Last[numeric], rest = Times @@ ((1 - 2 #1)^#2 & @@@ symbolic)}, s + (1 - 2 s) (1 - rest) / 2]
+    ]
 ]
 
-detectorFiringRates[a_Association] := If[
-    a["DetectorMatrix"] === {},
-    ConstantArray[0, a["Detectors"]],
-    Table[oddParityRate[a, a["DetectorMatrix"][[All, k]]], {k, a["Detectors"]}]
-]
+(* {even, odd} for m independent faults of probability s each *)
+equalParity[s_, m_Integer] := Total[Table[Binomial[m, k] s^k (1 - s)^(m - k), {k, #, m, 2}]] & /@ {0, 1}
 
-heraldFiringRates[a_Association] := If[
-    a["HeraldMatrix"] === {} || a["Heralds"] === 0,
-    ConstantArray[0, a["Heralds"]],
-    Table[oddParityRate[a, a["HeraldMatrix"][[All, k]]], {k, a["Heralds"]}]
-];
+(* One parity rate per column; a model with no rows has every rate zero. *)
+parityRates[_Association, {}, count_Integer] := ConstantArray[0, count]
+parityRates[a_Association, mat_List, count_Integer] := Table[oddParityRate[a, mat[[All, k]]], {k, count}]
 
-observableFlipRates[a_Association] := If[
-    a["ObservableMatrix"] === {},
-    ConstantArray[0, a["Observables"]],
-    Table[oddParityRate[a, a["ObservableMatrix"][[All, k]]], {k, a["Observables"]}]
-];
+detectorFiringRates[a_Association] := parityRates[a, a["DetectorMatrix"], a["Detectors"]]
+heraldFiringRates[a_Association] := parityRates[a, a["HeraldMatrix"], a["Heralds"]]
+observableFlipRates[a_Association] := parityRates[a, a["ObservableMatrix"], a["Observables"]]
+
 
 detectorData[QECDetectorModel[a_Association]] := a
 
@@ -439,49 +487,118 @@ QECDetectorModel[a_Association][prop : ("DetectorMatrix" | "ObservableMatrix" |
    from this model is conditional on acceptance. *)
 QECDetectorModel[a_Association]["PostSelectedQ"] := a["Heralds"] > 0
 QECDetectorModel[a_Association]["Extraction"] := Lookup[a, "Extraction", "BareAncilla"]
+QECDetectorModel[a_Association]["Basis"] := Lookup[a, "Basis", All]
 
 QECDetectorModel[a_Association]["Faults"] := Length[a["Probabilities"]]
-QECDetectorModel[a_Association]["Code"] := QECCode[a["Code"]]
-QECDetectorModel[a_Association]["Noise"] := QECNoiseModel[a["Noise"]]
+(* a model read from a circuit has no code and no noise model of its own *)
+QECDetectorModel[a_Association]["Code"] := Replace[Lookup[a, "Code", Missing["NotApplicable"]], c_Association :> QECCode[c]]
+QECDetectorModel[a_Association]["Noise"] := Replace[Lookup[a, "Noise", Missing["NotApplicable"]], n_Association :> noiseDescription[n]]
 QECDetectorModel[a_Association]["LocationCounts"] := Counts[First /@ a["Locations"]]
 QECDetectorModel[a_Association]["DetectorRates"] := detectorFiringRates[a]
 QECDetectorModel[a_Association]["ObservableRates"] := observableFlipRates[a]
 QECDetectorModel[a_Association]["HeraldRates"] := heraldFiringRates[a]
 
+(* An exact sum over the patterns of a model, or a table of them, needs 2^bits numbers: the
+   refusal when that is past the limit, or None. *)
+patternsRefusal[a_Association] := If[2^demBits[a] > $QECExactDetectorLimit,
+    qecMessageFailure[QECLogicalErrorRate::detbig, a["Detectors"], a["Observables"] + Lookup[a, "Heralds", 0], 2^demBits[a], $QECExactDetectorLimit],
+    None
+]
+
 (* The rate this model implies, with its decoder at the code's default reach -- the
    same number QECLogicalErrorRate[code, noise] gives at this level, and here the
    natural home of the post-selected report: the acceptance is a property of the
    heralds, which are a property of the model.  Exact; a sample count estimates it. *)
-demReach[a_Association] := decoderReachFor[a["Code"], Automatic]
+demReach[a_Association] := demReach[a, Automatic]
+demReach[a_Association, Automatic] /; ! KeyExistsQ[a, "Code"] := 1
+demReach[a_Association, spec_] := decoderReachFor[Lookup[a, "Code", <||>], spec]
 
-demExactReport[a_Association] := demExactReport[a] = rateReport[demExactFailure[a, demReach[a]], None]
+(* A model read from a circuit written in Stim's format has no code, so there is no
+   guaranteed weight to stop a minimum-weight table at.  Its own decoder is maximum
+   likelihood instead, chosen where the largest physical error rate is
+   $QECDecoderProbeRate when the rates are symbolic and at the rates themselves when
+   they are numbers. *)
+demCodeFreeQ[a_Association] := ! KeyExistsQ[a, "Code"]
 
-demSampledReport[a_Association, count_Integer] := If[
-    noiseSymbolicQ[a["Noise"]],
-    Message[QECLogicalErrorRate::symbolicshots]; $Failed,
-    rateReport[demSampledFailure[a, count, demReach[a]], count]
+demExactReport[a_Association ? demCodeFreeQ] := demDecoderReport[a, "MaximumLikelihood"]
+
+(* Remembered only when the table reaches the full default weight: a rate computed
+   from a table the subset limit cut short must not outlive the limit. *)
+demExactReport[a_Association] := If[
+    demAffordableWeight[a, demReach[a]] === demReach[a],
+    qecMemoKey[demExactReport[a]] = rateReport[demExactFailure[a, demReach[a]], None],
+    rateReport[demExactFailure[a, demReach[a]], None]
+]
+
+demSampledReport[a_Association ? demCodeFreeQ, _Integer] /; ! VectorQ[a["Probabilities"], NumericQ] :=
+    qecMessageFailure[QECLogicalErrorRate::symbolicshots]
+
+demSampledReport[a_Association ? demCodeFreeQ, count_Integer] := Replace[
+    demMaximumLikelihoodTable[a, Automatic],
+    table : Except[_ ? FailureQ] :> rateReport[demSampledFailure[a, count, 1, table], count]
+]
+
+demSampledReport[a_Association, _Integer] /; noiseSymbolicQ[a["Noise"]] :=
+    qecMessageFailure[QECLogicalErrorRate::symbolicshots]
+
+demSampledReport[a_Association, count_Integer] := rateReport[demSampledFailure[a, count, demReach[a]], count]
+
+(* The exact report of a decoder on a model, from its table.  For the maximum-likelihood
+   decoder it also counts the syndromes whose two best classes differ by less than machine
+   arithmetic can resolve ("NearTies"). *)
+demTableReport[a_Association, table_, dec_] := Replace[
+    rateReport[demExactFailure[a, 1, table], None],
+    r_Association :> Join[r, nearTieCount[a, dec]]
+]
+nearTieCount[a_Association, "MaximumLikelihood"] := nearTieCount[a, {"MaximumLikelihood", Automatic}]
+nearTieCount[a_Association, {"MaximumLikelihood", ref_}] := KeyTake[demMaximumLikelihoodData[a, ref], "NearTies"]
+nearTieCount[_, QECDecoder[d_Association]] /; d["Method"] === "MaximumLikelihood" := nearTieCount[d["Model"], "MaximumLikelihood"]
+nearTieCount[_, _] := <||>
+
+demDecoderReport[a_Association ? demCodeFreeQ, Automatic] := demExactReport[a]
+demDecoderReport[a_Association, dec_] := With[{table = demTableFor[a, dec]},
+    If[ FailureQ[table],
+        table,
+        demTableReport[a, table, dec]
+    ]
 ]
 
 demReportPart[r_Association, key_String] := r[key]
 demReportPart[r_, _] := r
+
+(* A model with no observable has no logical readout to get wrong; its acceptance is still
+   the probability that every herald is quiet. *)
+demAcceptance[a_Association] /; Lookup[a, "Heralds", 0] === 0 := 1
+demAcceptance[a_Association] := With[{none = ConstantArray[{}, Length[a["Probabilities"]]]},
+    demReportPart[
+        demExactFailure[Join[a, <|"DetectorMatrix" -> none, "Detectors" -> 0, "ObservableMatrix" -> none, "Observables" -> 0|>], 1, <|0 -> 0|>],
+        "Acceptance"]
+]
+QECDetectorModel::nological = "The detector model has no logical observable, so it has no logical error rate. \"Acceptance\" is still defined.";
+
+QECDetectorModel[a_Association]["LogicalErrorRate" | "Failure", ___] /; a["Observables"] === 0 :=
+    qecMessageFailure[QECDetectorModel::nological]
 
 QECDetectorModel[a_Association]["LogicalErrorRate"] := demReportPart[demExactReport[a], "Rate"]
 QECDetectorModel[a_Association]["LogicalErrorRate", All] := demExactReport[a]
 QECDetectorModel[a_Association]["LogicalErrorRate", count_Integer ? Positive] :=
     demReportPart[demSampledReport[a, count], "Rate"]
 QECDetectorModel[a_Association]["LogicalErrorRate", count_Integer ? Positive, All] := demSampledReport[a, count]
-QECDetectorModel[a_Association]["Acceptance"] := demReportPart[demExactReport[a], "Acceptance"]
+(* The rate of any decoder on this model: a QECDecoder, a decoder name as the rate's
+   "Decoder" option takes it, or a table from detector patterns to observable flips.
+   A pattern the table leaves out is undecodable and counts as a failure. *)
+QECDetectorModel[a_Association]["LogicalErrorRate", dec : Except[_Integer | All]] :=
+    demReportPart[demDecoderReport[a, dec], "Rate"]
+QECDetectorModel[a_Association]["LogicalErrorRate", dec : Except[_Integer | All], All] := demDecoderReport[a, dec]
+QECDetectorModel[a_Association]["Acceptance"] := demAcceptance[a]
 QECDetectorModel[a_Association]["Failure"] := demReportPart[demExactReport[a], "Failure"]
 
 (* Faults that no detector can see.  Their existence is not a bug: they are the
    circuit-level analogue of a logical operator, and how many faults it takes to
    build one is the circuit-level distance. *)
-QECDetectorModel[a_Association]["UndetectableFaults"] := With[
-    {rows = Select[Range[Length[a["Probabilities"]]], AllTrue[a["DetectorMatrix"][[#]], # === 0 &] &]},
-    a["Locations"][[rows]]
-]
+QECDetectorModel[a_Association]["UndetectableFaults"] :=
+    Pick[a["Locations"], AllTrue[#, # === 0 &] & /@ a["DetectorMatrix"]]
 
-QECDetectorModel[a_Association][prop_String] := (Message[QECDetectorModel::noprop, prop]; Missing["NotFound", prop])
 
 
 (* ---- formatting ---- *)
@@ -496,10 +613,10 @@ QECDetectorModel /: MakeBoxes[obj : QECDetectorModel[a_Association] /; KeyExists
         {
             BoxForm`SummaryItem[{"Faults: ", Length[a["Probabilities"]]}],
             BoxForm`SummaryItem[{"Detectors: ", a["Detectors"]}],
-            BoxForm`SummaryItem[{"Rounds: ", a["Rounds"]}]
+            BoxForm`SummaryItem[{"Rounds: ", Lookup[a, "Rounds", "-"]}]
         },
         {
-            BoxForm`SummaryItem[{"Level: ", noiseLevel[a["Noise"]]}],
+            BoxForm`SummaryItem[{"Level: ", noiseLevel[Lookup[a, "Noise", <|"Level" -> "Circuit"|>]]}],
             BoxForm`SummaryItem[{"Observables: ", a["Observables"]}],
             BoxForm`SummaryItem[{"Locations: ", Counts[First /@ a["Locations"]]}]
         },

@@ -2,8 +2,9 @@
 
 Package["Wolfram`QuantumFramework`QEC`"]
 
-PackageExport[QECCatState]
-
+PackageScope[catGadget]
+PackageScope[catRefusal]
+PackageScope[catFaultTolerantQ]
 PackageScope[catPrepInstructions]
 PackageScope[catCheckInstructions]
 PackageScope[catInstructions]
@@ -11,7 +12,7 @@ PackageScope[catXPatterns]
 PackageScope[catCheckPairs]
 PackageScope[catChecksCoverQ]
 PackageScope[catCanonicalPattern]
-PackageScope[catData]
+PackageScope[buildCatState]
 
 
 (* ============================================================================ *)
@@ -87,12 +88,10 @@ PackageScope[catData]
 (* option.                                                                         *)
 (* ============================================================================ *)
 
-QECCatState::usage = "QECCatState[m] gives the m-qubit cat state gadget: a preparation circuit followed by the parity checks that verify it.\nQECCatState[qubits, check] places it on given qubits, with check the qubit reused for every parity check.\nThe option \"Pairs\" sets which pairs are checked and \"Repetitions\" how many times.\ncat[prop] gives a property; cat[\"Properties\"] lists them.";
-
-QECCatState::size = "A cat state needs at least two qubits; got `1`.";
-QECCatState::pairs = "\"Pairs\" must be a list of pairs of positions in 1..`1`; got `2`.";
-QECCatState::reps = "\"Repetitions\" must be a positive integer; got `1`.";
-QECCatState::noprop = "`1` is not a property of QECCatState. Use cat[\"Properties\"] for the list.";
+QECCircuit::catsize = "A cat state needs at least two qubits; got `1`.";
+QECCircuit::catqubits = "The qubits of a cat state and its check qubit must be different positive integers; got `1` and `2`.";
+QECCircuit::catpairs = "\"Pairs\" must be a list of pairs of different positions in 1..`1`; got `2`.";
+QECCircuit::catreps = "\"Repetitions\" must be a positive integer; got `1`.";
 
 
 (* ---- preparation ---- *)
@@ -103,23 +102,16 @@ QECCatState::noprop = "`1` is not a property of QECCatState. Use cat[\"Propertie
    leaves.  A star (all CNOTs from the first qubit) is equally valid and gives the
    same set of canonical patterns; the chain is used so the figure matches. *)
 catPrepInstructions[qubits_List] := Join[
-    {{"R", #}} & /@ qubits // Catenate,
+    {"R", #} & /@ qubits,
     {{"H", First[qubits]}},
-    Table[{"CNOT", qubits[[i]], qubits[[i + 1]]}, {i, Length[qubits] - 1}]
+    Prepend["CNOT"] /@ Partition[qubits, 2, 1]
 ]
 
 
 (* ---- the dangerous X patterns, derived ---- *)
 
 (* X^(tensor m) stabilises the cat state, so v and its complement are one error. *)
-catCanonicalPattern[v_List] := With[{w = 1 - v},
-    Which[
-        Total[v] < Total[w], v,
-        Total[w] < Total[v], w,
-        OrderedQ[{v, w}], v,
-        True, w
-    ]
-]
+catCanonicalPattern[v_List] := First[SortBy[{v, 1 - v}, Total]]
 
 (* Every X pattern a single fault in the preparation can leave on the cat, reduced
    and filtered to the ones that matter.  "Weight" -> k keeps patterns of canonical
@@ -127,18 +119,13 @@ catCanonicalPattern[v_List] := With[{w = 1 - v},
    single data error and the code corrects that. *)
 Options[catXPatterns] = {"Weight" -> 2};
 
-catXPatterns[qubits_List, nq_Integer, OptionsPattern[]] := Module[
-    {instr = catPrepInstructions[qubits], w = OptionValue["Weight"], raw},
-    (* three iterators, so Flatten at level 2 -- Catenate would leave it two deep and
-       the mapping below would silently run on lists of patterns instead of patterns *)
-    raw = Flatten[
-        Table[
-            Part[framePropagate[instr, nq, {{i, q, pauli}}]["Frame"], 1][[qubits]],
-            {i, 0, Length[instr]}, {q, qubits}, {pauli, $oneQubitPaulis}
-        ],
-        2
-    ];
-    Select[DeleteDuplicates[catCanonicalPattern /@ raw], Total[#] >= w &]
+catXPatterns[qubits_List, nq_Integer, OptionsPattern[]] := With[
+    {instr = catPrepInstructions[qubits]},
+    (* every single fault -- after each instruction (0 is before the first), on each
+       cat qubit, each Pauli -- carried through the circuit in one batch; the X part
+       of the frame on the cat qubits is the pattern it leaves *)
+    {raw = framePropagateBatch[instr, nq, List /@ Tuples[{Range[0, Length[instr]], qubits, $oneQubitPaulis}]]["Frame"][[1, All, qubits]]},
+    Select[DeleteDuplicates[catCanonicalPattern /@ raw], Total[#] >= OptionValue["Weight"] &]
 ]
 
 
@@ -166,109 +153,106 @@ catChecksCoverQ[pairs_List, patterns_List] := AllTrue[
     Function[v, AnyTrue[pairs, OddQ[v[[#[[1]]]] + v[[#[[2]]]]] &]]
 ]
 
+(* THE CONDITION FOR SEVERAL FAULTS.  A code correcting t errors needs a cat state on which any
+   s <= t faults, wherever they are in its preparation and its checks, leave at most s
+   errors in a run that is accepted.  Covering every pattern of one fault is not enough:
+   one fault can spread over the cat while a second one, on the check that would have
+   caught it, hides it.  So the faults of all locations, waits included, are combined up to
+   t at a time.  Only the X pattern on the cat and the outcomes of the checks matter, and
+   both add mod 2, so a set of faults is one integer: the pattern in the low m bits, the
+   checks above them.  Missing when there are more combinations than $QECExactDetectorLimit. *)
+catFaultTolerantQ[m_Integer, pairs_List, reps_Integer, t_Integer] := qecMemoKey[catFaultTolerantQ[m, pairs, reps, t]] = Catch[
+    With[
+        {instr = catInstructions[Range[m], m + 1, pairs, reps]},
+        {run = framePropagateBatch[instr, m + 1, Catenate[Values[gadgetLocationFaults[instr, m + 1]]]]},
+        {single = DeleteCases[Union[bitRowsToIntegers[Join[run["Heralds"], run["Frame"][[1, All, ;; m]], 2]]], 0]},
+        Fold[
+            Function[{sets, s},
+                If[Length[sets] Length[single] > $QECExactDetectorLimit, Throw[Missing["TooLarge"], catFaultTolerantQ]];
+                With[{more = Union[sets, Flatten[Outer[BitXor, sets, single]]]},
+                    {weights = DigitCount[Select[more, # < 2^m &], 2, 1]},
+                    If[Max[MapThread[Min, {weights, m - weights}]] > s, Throw[False, catFaultTolerantQ]];
+                    more]],
+            {0},
+            Range[t]
+        ];
+        True
+    ],
+    catFaultTolerantQ
+]
+
 
 (* ---- the whole gadget ---- *)
 
-(* Flatten at level 2, not Catenate: two iterators over a body that is itself a list
-   of instructions, so Catenate would leave the checks nested one level down and the
-   instruction list silently malformed.  Third time this shape has bitten this
-   package -- see phenomenologicalMechanisms and idleMechanisms. *)
+(* The preparation, then one round of checks -- every pair once -- repeated reps times. *)
 catInstructions[qubits_List, check_Integer, pairs_List, reps_Integer] := Join[
     catPrepInstructions[qubits],
-    Flatten[
-        Table[
-            catCheckInstructions[qubits, check, pair],
-            {r, reps}, {pair, pairs}
-        ],
-        2
-    ]
+    Catenate @ ConstantArray[Catenate[catCheckInstructions[qubits, check, #] & /@ pairs], reps]
 ]
 
 
 (* ---- construction ---- *)
 
-Options[QECCatState] = {"Pairs" -> Automatic, "Repetitions" -> 1};
+Options[buildCatState] = {"Pairs" -> Automatic, "Repetitions" -> 1};
 
-QECCatState[m_Integer, opts : OptionsPattern[]] :=
-    QECCatState[Range[m], m + 1, opts]
+(* The record of QECCircuit["CatState"[...]], or the refusal. *)
+buildCatState[m_Integer, opts : OptionsPattern[buildCatState]] :=
+    buildCatState[Range[m], m + 1, opts]
 
-QECCatState[qubits_List, check_Integer, opts : OptionsPattern[]] := Module[
-    {m = Length[qubits], pairs, reps, nq},
-    reps = OptionValue["Repetitions"];
-    pairs = Replace[OptionValue["Pairs"], Automatic :> catCheckPairs[m]];
-    nq = Max[Append[qubits, check]];
+buildCatState[qubits_List, check_Integer, opts : OptionsPattern[buildCatState]] := With[
+    {m = Length[qubits], reps = OptionValue["Repetitions"]},
+    {pairs = Replace[OptionValue["Pairs"], Automatic :> catCheckPairs[m]]},
     Which[
-        m < 2,
-            Message[QECCatState::size, m]; $Failed,
-        ! (IntegerQ[reps] && reps > 0),
-            Message[QECCatState::reps, reps]; $Failed,
-        ! MatchQ[pairs, {{_Integer, _Integer} ...}] ||
-            ! AllTrue[Catenate[pairs], 1 <= # <= m &],
-            Message[QECCatState::pairs, m, pairs]; $Failed,
-        True,
-            QECCatState[<|
-                "CatQubits" -> qubits,
-                "CheckQubit" -> check,
-                "Pairs" -> pairs,
-                "Repetitions" -> reps,
-                "Qubits" -> nq,
-                "Instructions" -> catInstructions[qubits, check, pairs, reps]
-            |>]
+        m < 2, qecMessageFailure[QECCircuit::catsize, m],
+        (* the check qubit is reset after the cat is made, so it cannot be one of its qubits *)
+        ! (MatchQ[qubits, {__Integer ? Positive}] && Positive[check] && DuplicateFreeQ[Append[qubits, check]]),
+            qecMessageFailure[QECCircuit::catqubits, qubits, check],
+        True, catGadget[qubits, check, pairs, reps]
     ]
+]
+
+(* The gadget on given qubits, or the refusal.  One qubit is allowed here: a Pauli
+   measurement of weight one reads its data qubit through a single |+>, which has no
+   pairs to check. *)
+catGadget[qubits_List, check_Integer, pairs_, reps_] := Replace[catRefusal[Length[qubits], pairs, reps],
+    None :> <|
+        "CatQubits" -> qubits,
+        "CheckQubit" -> check,
+        "Pairs" -> pairs,
+        "Repetitions" -> reps,
+        "Qubits" -> Max[Append[qubits, check]],
+        "Instructions" -> catInstructions[qubits, check, pairs, reps]
+    |>
+]
+
+(* Why m cat qubits cannot be verified this way, or None: used wherever a cat state is
+   built, on its own or inside a Pauli measurement. *)
+catRefusal[m_Integer, pairs_, reps_] := Which[
+    ! (IntegerQ[reps] && reps > 0),
+        qecMessageFailure[QECCircuit::catreps, reps],
+    ! MatchQ[pairs, {{_Integer, _Integer} ...}] ||
+        ! AllTrue[pairs, 1 <= #[[1]] <= m && 1 <= #[[2]] <= m && #[[1]] =!= #[[2]] &],
+        qecMessageFailure[QECCircuit::catpairs, m, pairs],
+    True, None
 ]
 
 
 (* ---- properties ---- *)
 
-$catProperties = {
-    "Instructions", "CatQubits", "CheckQubit", "Pairs", "Repetitions", "Qubits",
-    "Size", "PrepInstructions", "Heralds", "DangerousPatterns", "ChecksCoverQ",
-    "GateCounts", "QuantumCircuitOperator", "Diagram", "Properties"
+gadgetPropertyNames["CatState"] = {
+    "CatQubits", "CheckQubit", "Pairs", "Repetitions", "Size", "PrepInstructions", "DangerousPatterns",
+    "ChecksCoverQ"
 };
 
-catData[QECCatState[a_Association]] := a
 
-QECCatState[_Association]["Properties"] := $catProperties
+gadgetProperty["CatState", a_Association, prop : ("CatQubits" | "CheckQubit" |
+    "Pairs" | "Repetitions")] := a[prop]
 
-QECCatState[a_Association][prop : ("Instructions" | "CatQubits" | "CheckQubit" |
-    "Pairs" | "Repetitions" | "Qubits")] := a[prop]
-
-QECCatState[a_Association]["Size"] := Length[a["CatQubits"]]
-QECCatState[a_Association]["PrepInstructions"] := catPrepInstructions[a["CatQubits"]]
-QECCatState[a_Association]["Heralds"] := gadgetHeralds[a["Instructions"]]
-QECCatState[a_Association]["GateCounts"] := gadgetGateCounts[a["Instructions"]]
-QECCatState[a_Association]["QuantumCircuitOperator"] :=
-    gadgetCircuitOperator[a["Instructions"]]
-QECCatState[a_Association]["Diagram"] := gadgetDiagram[a["Instructions"]]
+gadgetProperty["CatState", a_Association, "Size"] := Length[a["CatQubits"]]
+gadgetProperty["CatState", a_Association, "PrepInstructions"] := instructionRules[catPrepInstructions[a["CatQubits"]]]
 
 (* The X patterns a single fault in the preparation can leave, and whether the checks
    catch them.  A False here means the gadget is not fault tolerant and says so. *)
-QECCatState[a_Association]["DangerousPatterns"] := catXPatterns[a["CatQubits"], a["Qubits"]]
-QECCatState[a_Association]["ChecksCoverQ"] :=
+gadgetProperty["CatState", a_Association, "DangerousPatterns"] := catXPatterns[a["CatQubits"], a["Qubits"]]
+gadgetProperty["CatState", a_Association, "ChecksCoverQ"] :=
     catChecksCoverQ[a["Pairs"], catXPatterns[a["CatQubits"], a["Qubits"]]]
-
-QECCatState[a_Association][prop_String] := (Message[QECCatState::noprop, prop]; Missing["NotFound", prop])
-
-
-(* ---- formatting ---- *)
-
-QECCatState /: MakeBoxes[obj : QECCatState[a_Association] /; KeyExistsQ[a, "CatQubits"], form : (StandardForm | TraditionalForm)] :=
-    BoxForm`ArrangeSummaryBox[
-        QECCatState,
-        obj,
-        BarChart[Values[Counts[First /@ a["Instructions"]]],
-            ChartLabels -> Keys[Counts[First /@ a["Instructions"]]],
-            ImageSize -> {Automatic, 34}, Axes -> False, ChartStyle -> RGBColor[0.15, 0.5, 0.65]],
-        {
-            BoxForm`SummaryItem[{"Size: ", Length[a["CatQubits"]]}],
-            BoxForm`SummaryItem[{"Checks: ", Length[a["Pairs"]] a["Repetitions"]}],
-            BoxForm`SummaryItem[{"Qubits: ", a["Qubits"]}]
-        },
-        {
-            BoxForm`SummaryItem[{"Pairs: ", a["Pairs"]}],
-            BoxForm`SummaryItem[{"Repetitions: ", a["Repetitions"]}],
-            BoxForm`SummaryItem[{"Instructions: ", Length[a["Instructions"]]}]
-        },
-        form,
-        "Interpretable" -> False
-    ]

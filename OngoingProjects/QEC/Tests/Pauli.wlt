@@ -32,7 +32,9 @@ Get[FileNameJoin[{
    read, so the tests would silently check the old package. *)
 QECClearCache[];
 
-(* The row functions and helpers that the public QECPauli and QECCode["CSS", ...]
+qecPauliQ = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliQ"];
+
+(* The row functions and helpers that Pauli strings and QECCode["CSS"[...]]
    stand on, in PackageScope since step 5 of the API redesign. *)
 qecPauliVector = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliVector"];
 qecPauliString = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliString"];
@@ -84,9 +86,9 @@ VerificationTest[qecPauliVector["iZI"], {0, 0, 1, 0, 1}, TestID -> "QEC-Pauli-ve
 
 VerificationTest[qecPauliVector["-iZI"], {0, 0, 1, 0, 3}, TestID -> "QEC-Pauli-vector-minus-i"]
 
-VerificationTest[Quiet[qecPauliVector["XQZ"]], $Failed, TestID -> "QEC-Pauli-vector-bad-letter"]
+VerificationTest[FailureQ[Quiet[qecPauliVector["XQZ"]]], True, TestID -> "QEC-Pauli-vector-bad-letter"]
 
-VerificationTest[Quiet[qecPauliVector[""]], $Failed, TestID -> "QEC-Pauli-vector-empty"]
+VerificationTest[FailureQ[Quiet[qecPauliVector[""]]], True, TestID -> "QEC-Pauli-vector-empty"]
 
 VerificationTest[qecPauliString[{1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0}], "XZZXI", TestID -> "QEC-Pauli-string-XZZXI"]
 
@@ -130,15 +132,15 @@ VerificationTest[
     TestID -> "QEC-Pauli-roundtrip-phases"
 ]
 
-VerificationTest[QECPauliQ["XYZ"], True, TestID -> "QEC-Pauli-Q-string"]
+VerificationTest[qecPauliQ["XYZ"], True, TestID -> "QEC-Pauli-Q-string"]
 
-VerificationTest[QECPauliQ["XQZ"], False, TestID -> "QEC-Pauli-Q-bad"]
+VerificationTest[qecPauliQ["XQZ"], False, TestID -> "QEC-Pauli-Q-bad"]
 
-VerificationTest[QECPauliQ[{1, 0, 1, 0, 0}], True, TestID -> "QEC-Pauli-Q-row"]
+VerificationTest[qecPauliQ[{1, 0, 1, 0, 0}], True, TestID -> "QEC-Pauli-Q-row"]
 
-VerificationTest[QECPauliQ[{1, 0, 1, 0}], False, TestID -> "QEC-Pauli-Q-even-row"]
+VerificationTest[qecPauliQ[{1, 0, 1, 0}], False, TestID -> "QEC-Pauli-Q-even-row"]
 
-VerificationTest[QECPauliQ[3], False, TestID -> "QEC-Pauli-Q-nonsense"]
+VerificationTest[qecPauliQ[3], False, TestID -> "QEC-Pauli-Q-nonsense"]
 
 VerificationTest[qecPauliPhase["-XZ"], 2, TestID -> "QEC-Pauli-phase-minus"]
 
@@ -244,7 +246,7 @@ VerificationTest[
     TestID -> "QEC-Pauli-commute-five-qubit-error"
 ]
 
-VerificationTest[Quiet[qecPauliCommuteQ["XI", "XXX"]], $Failed, TestID -> "QEC-Pauli-commute-size-mismatch"]
+VerificationTest[FailureQ[Quiet[qecPauliCommuteQ["XI", "XXX"]]], True, TestID -> "QEC-Pauli-commute-size-mismatch"]
 
 VerificationTest[
     Module[{samples},
@@ -284,7 +286,7 @@ VerificationTest[qecPauliString[qecPauliProduct["XX", "ZZ"]], "-YY", TestID -> "
 
 VerificationTest[qecPauliString[qecPauliProduct["X", "Y", "Z"]], "iI", TestID -> "QEC-Pauli-product-three-factors"]
 
-VerificationTest[Quiet[qecPauliProduct["XI", "XXX"]], $Failed, TestID -> "QEC-Pauli-product-size-mismatch"]
+VerificationTest[FailureQ[Quiet[qecPauliProduct["XI", "XXX"]]], True, TestID -> "QEC-Pauli-product-size-mismatch"]
 
 VerificationTest[
     Module[{samples},
@@ -359,4 +361,61 @@ VerificationTest[
     Wolfram`QuantumFramework`QEC`PackageScope`weightKVectors[3, 4],
     {},
     TestID -> "QEC-Pauli-weight-k-too-large"
+]
+
+
+(* ============================================================================
+   One rule for each Pauli quantity, used by the whole package
+
+   The expected values are read off the letters of the string, or off dense
+   matrices built above, never off the rows.
+   ============================================================================ *)
+
+qecRule[name_] := Symbol["Wolfram`QuantumFramework`QEC`PackageScope`" <> name];
+qecLetters[s_] := Characters[StringDelete[s, "-" | "i"]];
+
+qecSigned = {"XYZ", "-iYIZ", "iIII", "-ZZY", "YYY", "-iXIX", "IIX"};
+
+VerificationTest[
+    Normal[qecRule["pauliRowMatrix"][qecPauliVector[#]]] === qecDense[#] & /@ qecSigned,
+    ConstantArray[True, 7],
+    TestID -> "QEC-Pauli-rule-matrix-with-phase"
+]
+
+(* One row, a matrix of rows, and rows without their phase entry. *)
+VerificationTest[
+    With[{rows = qecPauliVector /@ qecSigned, letters = qecLetters /@ qecSigned},
+        {weights = Count[#, Except["I"]] & /@ letters, counts = Function[l, Count[l, #] & /@ {"X", "Y", "Z"}] /@ letters,
+         supports = Flatten[Position[#, Except["I"], {1}, Heads -> False]] & /@ letters},
+        {
+            qecRule["rowWeight"] /@ rows === weights, qecRule["rowWeight"][rows] === weights, qecRule["rowWeight"][Most /@ rows] === weights,
+            qecRule["rowProfile"] /@ rows === counts, qecRule["rowProfile"][rows] === counts, qecRule["rowProfile"][Most /@ rows] === counts,
+            qecRule["rowSupport"] /@ rows === supports, qecRule["rowSupport"] /@ Most /@ rows === supports
+        }
+    ],
+    ConstantArray[True, 8],
+    TestID -> "QEC-Pauli-rule-weight-support-letters"
+]
+
+VerificationTest[
+    {qecRule["$oneQubitPaulis"], Length[qecRule["$twoQubitPaulis"]],
+     StringJoin[qecRule["$xzPauliLetter"] /@ #] & /@ qecRule["$twoQubitPaulis"]},
+    {{{1, 0}, {1, 1}, {0, 1}}, 15, {"IX", "IY", "IZ", "XI", "XX", "XY", "XZ", "YI", "YX", "YY", "YZ", "ZI", "ZX", "ZY", "ZZ"}},
+    TestID -> "QEC-Pauli-rule-letters"
+]
+
+(* A syndrome bit is 1 exactly when the matrices of the error and the check anticommute;
+   the signs of the checks and the phase of the error play no part. *)
+VerificationTest[
+    With[{checks = {"-XXII", "ZZYI", "IIYZ"}, errors = {"XYZI", "-IZXI", "iZIIY", "IIII", "YYXX"}},
+        {code = QECCode[checks]},
+        {expected = Outer[If[qecDense[#1] . qecDense[#2] === qecDense[#2] . qecDense[#1], 0, 1] &, errors, checks]},
+        {
+            code["Syndrome", #] & /@ errors === expected,
+            qecRule["codeSyndromes"][First[code], qecPauliVector /@ errors] === expected,
+            Total[expected, 2] > 0
+        }
+    ],
+    {True, True, True},
+    TestID -> "QEC-Pauli-rule-syndromes-against-matrices"
 ]

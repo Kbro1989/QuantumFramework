@@ -25,7 +25,11 @@ Get[FileNameJoin[{
    read, so the tests would silently check the old package. *)
 QECClearCache[];
 
-(* The row functions and helpers that the public QECPauli and QECCode["CSS", ...]
+qecPauliProduct = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliProduct"];
+
+qecPauliString = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliString"];
+
+(* The row functions and helpers that Pauli strings and QECCode["CSS"[...]]
    stand on, in PackageScope since step 5 of the API redesign. *)
 qecPauliVector = Symbol["Wolfram`QuantumFramework`QEC`PackageScope`pauliVector"];
 
@@ -86,15 +90,15 @@ VerificationTest[
    Validation
    ============================================================================ *)
 
-VerificationTest[Quiet[QECCode[{"XXX", "ZZZ"}]], $Failed, TestID -> "QEC-Code-reject-noncommuting"]
+VerificationTest[FailureQ[Quiet[QECCode[{"XXX", "ZZZ"}]]], True, TestID -> "QEC-Code-reject-noncommuting"]
 
-VerificationTest[Quiet[QECCode[{"ZZI", "IZZ", "ZIZ"}]], $Failed, TestID -> "QEC-Code-reject-dependent"]
+VerificationTest[FailureQ[Quiet[QECCode[{"ZZI", "IZZ", "ZIZ"}]]], True, TestID -> "QEC-Code-reject-dependent"]
 
-VerificationTest[Quiet[QECCode[{"ZQI", "IZZ"}]], $Failed, TestID -> "QEC-Code-reject-bad-letter"]
+VerificationTest[FailureQ[Quiet[QECCode[{"ZQI", "IZZ"}]]], True, TestID -> "QEC-Code-reject-bad-letter"]
 
-VerificationTest[Quiet[QECCode[{"ZZI", "IZZZ"}]], $Failed, TestID -> "QEC-Code-reject-ragged"]
+VerificationTest[FailureQ[Quiet[QECCode[{"ZZI", "IZZZ"}]]], True, TestID -> "QEC-Code-reject-ragged"]
 
-VerificationTest[Quiet[QECCode[{"ZI", "IZ", "ZZ"}]], $Failed, TestID -> "QEC-Code-reject-overcomplete"]
+VerificationTest[FailureQ[Quiet[QECCode[{"ZI", "IZ", "ZZ"}]]], True, TestID -> "QEC-Code-reject-overcomplete"]
 
 (* Each rejection issues its own message, and the non-commuting one names the
    offending pair.  Check fires only for the message it is given, so these assert
@@ -117,6 +121,53 @@ VerificationTest[
     TestID -> "QEC-Code-overcomplete-message"
 ]
 
+(* QEC-03.  A generator with phase i or -i has eigenvalues +-i and no +1 eigenspace, so
+   it defines an empty code space whatever the commutation and rank checks say.  Both
+   odd phases are refused, in string and row form, with the message naming the
+   generator; a sign of -1 and the Hermitian letter Y are still valid. *)
+VerificationTest[
+    FailureQ /@ {QECCode[{"iZZ"}], QECCode[{"-iZZ"}]},
+    {True, True},
+    {QECCode::phase, QECCode::phase},
+    TestID -> "QEC-Code-reject-odd-phase-strings"
+]
+
+VerificationTest[
+    FailureQ /@ {QECCode[{{0, 0, 1, 1, 1}}], QECCode[{{0, 0, 1, 1, 3}}]},
+    {True, True},
+    {QECCode::phase, QECCode::phase},
+    TestID -> "QEC-Code-reject-odd-phase-rows"
+]
+
+(* the failure names the offending generator, not the first one *)
+VerificationTest[
+    QECCode[{"ZZI", "iIZZ"}]["MessageParameters"],
+    {"iIZZ", I},
+    {QECCode::phase},
+    TestID -> "QEC-Code-odd-phase-message-names-the-generator"
+]
+
+(* the eigenvalue argument behind the refusal: iZZ has no +1 eigenvector *)
+VerificationTest[
+    {Length[NullSpace[I KroneckerProduct[PauliMatrix[3], PauliMatrix[3]] - IdentityMatrix[4]]],
+     Length[NullSpace[-KroneckerProduct[PauliMatrix[3], PauliMatrix[3]] - IdentityMatrix[4]]]},
+    {0, 2},
+    TestID -> "QEC-Code-odd-phase-generator-has-no-plus-one-eigenspace"
+]
+
+VerificationTest[
+    {QECCode[{"-ZZ"}]["LogicalQubits"], QECCode[{"YY"}]["LogicalQubits"], QECCode[{"-ZZ"}]["Signs"]},
+    {1, 1, {-1}},
+    TestID -> "QEC-Code-signed-and-Y-generators-still-valid"
+]
+
+(* the Pauli layer keeps the full four-phase algebra: X Z = -i Y *)
+VerificationTest[
+    {qecPauliString[qecPauliProduct["X", "Z"]], EvenQ[Last[qecPauliVector["iZZ"]]]},
+    {"-iY", False},
+    TestID -> "QEC-Code-pauli-layer-keeps-odd-phases"
+]
+
 
 (* ============================================================================
    Properties
@@ -135,13 +186,13 @@ VerificationTest[
 ]
 
 VerificationTest[
-    Quiet[QECCode[{"ZZI", "IZZ"}]["NoSuchKey"]],
-    Missing["NotFound", "NoSuchKey"],
+    MatchQ[Quiet[QECCode[{"ZZI", "IZZ"}]["NoSuchKey"]], _[_]["NoSuchKey"]],
+    True,
     TestID -> "QEC-Code-unknown-property"
 ]
 
 VerificationTest[
-    Quiet[Check[QECCode[{"ZZI", "IZZ"}]["NoSuchKey"], "fired", QECCode::noprop]],
+    Quiet[Check[QECCode[{"ZZI", "IZZ"}]["NoSuchKey"], "fired", QECCode::undefprop]],
     "fired",
     TestID -> "QEC-Code-unknown-property-message"
 ]

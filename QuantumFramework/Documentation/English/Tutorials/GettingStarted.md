@@ -1,7 +1,7 @@
 ---
 Template: TechNote
 Name: GettingStarted
-Title: Getting Started
+Title: 01. Getting Started
 Context: Wolfram`QuantumFramework`
 CellContext: Global`
 Paclet: Wolfram/QuantumFramework
@@ -56,7 +56,7 @@ qc[QuantumState["11"]] == QuantumState["PsiMinus"]
 Generate corresponding tensor network of the circuit
 
 ```wl
-qc["TensorNetwork", EdgeLabels -> Automatic]
+qc["TensorNetwork"]
 ```
 
 Add measurements into above circuit

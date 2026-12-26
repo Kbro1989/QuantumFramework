@@ -1,7 +1,7 @@
 PacletDirectoryLoad[FileNameJoin[{DirectoryName[$InputFileName, 3], "QuantumFramework"}]];
 Needs["Wolfram`QuantumFramework`"]; Needs["Wolfram`QuantumFramework`SecondQuantization`"];
 SetAttributes[chk, HoldRest];
-chk[id_, e_] := Print[StringPadRight[id, 22],Replace[TimeConstrained[Quiet[e], 120, "TIMEOUT"], {True -> "PASS", False -> "FAIL", x_ :> "OTHER " <> ToString[Short[InputForm[x], 1]]}]];
+chk[id_, e_] := Print[StringPadRight[id, 22],Replace[TimeConstrained[e, 120, "TIMEOUT"], {True -> "PASS", False -> "FAIL", x_ :> "OTHER " <> ToString[Short[InputForm[x], 1]]}]];
 v = {{bd}, {b}}; v2 = {{bd1, bd2}, {b1, b2}}; v3 = {{bd1, bd2, bd3}, {b1, b2, b3}};
 zeroQ[x_, vv_] := Simplify[BosonicNormalOrder[x, vv]] === 0;
 expo[x_] := Replace[x, {Exp[y_] :> y, c_ Exp[y_] :> y + Log[c]}];
@@ -99,7 +99,7 @@ chk["P-020 moments |2>", With[{chi = BosonicMatrixElement[{2, 2}, Exp[g bd] ** E
     Table[moment[chi, m, k] - BosonicMatrixElement[{2, 2}, NonCommutativeMultiply @@ Join[ConstantArray[bd, m], ConstantArray[b, k]], v], {m, 0, 2}, {k, 0, 2}] === ConstantArray[0, {3, 3}]]];
 chk["G-024 Fock from diagonal", And @@ (With[{s = Exp[al Conjugate[al]] coh[{al, al}, #[[1]]] /. Conjugate[al] -> u /. al -> w},
     Simplify[Table[(D[s, {u, m}, {w, k}] /. {u -> 0, w -> 0})/Sqrt[m! k!] - (#[[2]][m, k] /. toAbs), {m, 0, 3}, {k, 0, 3}]] === ConstantArray[0, {4, 4}]] & /@
-    {{disp[gg], BosonicMatrixElement[{#1, #2}, DisplacementOperator[gg]] &}, {Exp[c nn], BosonicMatrixElement[{#1, #2}, Exp[c nn], v] &}})];
+    {{disp[gg], BosonicMatrixElement[{#1, #2}, DisplacementOperator[gg, Infinity, v], v] &}, {Exp[c nn], BosonicMatrixElement[{#1, #2}, Exp[c nn], v] &}})];
 chk["C-031 translation coeff", Simplify[ExpToTrig[gaussTrace[coh[{al, al}, Exp[-I t/2] disp[-a0] ** Exp[-I t nn]]] -
     1/(2 I Sin[t/2]) Exp[I a0 Conjugate[a0] Cot[t/2]/2]], 0 < t < Pi] === 0];
 chk["ExpOrder D(-a) e^{-itN}", MatchQ[BosonicExpOrder[disp[-a0] ** Exp[-I t nn], v], _. Power[E, _ ? (FreeQ[#, b] &)] ** _NormalOrdered ** Power[E, _ ? (FreeQ[#, bd] &)]]];
@@ -136,7 +136,7 @@ ipG = Integrate[#, {gx, -Infinity, Infinity}, {gy, -Infinity, Infinity}]/Pi &;
 chk["P-020 rho |be>", Simplify[ipG[(coh[{bx + I by, bx + I by}, disp[gx + I gy]] /. realG) kernG] - coh[{z, bx + I by}, 1] coh[{bx + I by, w0}, 1], Element[{bx, by}, Reals]] === 0];
 polyGauss[poly_, gauss_] := Total[(#2 D[gaussTrace[gauss Exp[s1 al + t1 Conjugate[al]]], {s1, #1[[1]]}, {t1, #1[[2]]}] /. {s1 -> 0, t1 -> 0}) & @@@
     CoefficientRules[Expand[poly /. Conjugate[al] -> cu /. al -> cw], {cw, cu}]];
-chk["P-020 rho |m>", Table[With[{chi = BosonicMatrixElement[{m, m}, DisplacementOperator[al]] /. toAbs},
+chk["P-020 rho |m>", Table[With[{chi = BosonicMatrixElement[{m, m}, DisplacementOperator[al, Infinity, v], v] /. toAbs},
     Simplify[polyGauss[Simplify[chi Exp[al Conjugate[al]/2]], Exp[-al Conjugate[al]/2] coh[{z, w0}, disp[-al]]] - coh[{z, 0}, 1] coh[{0, w0}, 1] (Conjugate[z] w0)^m/m!]], {m, 0, 3}] === {0, 0, 0, 0}];
 chk["P-030 measure k=3/4", With[{st = BosonicMatrixElement[{2 # + 1, 1}, Exp[ze bd ** bd/2], v] /. ze -> r Exp[I ph] &},
     Table[Simplify[1/(2 Pi) Integrate[r (1 - r^2)^(-1/2) ComplexExpand[st[m] Conjugate[st[n]]], {r, 0, 1}, {ph, 0, 2 Pi}]], {m, 0, 2}, {n, 0, 2}] === IdentityMatrix[3]]];
@@ -161,7 +161,7 @@ chk["C-032 driven osc", Module[{f, t, u},
     Simplify[TrigToExp[Table[BosonicMatrixElement[{m, n}, u, v] - BosonicMatrixElement[{m, n},
         Exp[-I t/2 + I t f^2/2] Exp[-f/Sqrt[2] bd + f/Sqrt[2] b] ** Exp[-I t nn] ** Exp[f/Sqrt[2] bd - f/Sqrt[2] b], v], {m, 0, 2}, {n, 0, 2}]], t \[Element] Reals] === ConstantArray[0, {3, 3}]]];
 chk["C-050 Riccati", Module[{l, lb, mu, t, u, wing, om, rr, x},
-    u = BosonicExpOrder[Exp[-I t (l bd ** bd/2 + lb b ** b/2 + mu (nn + 1/2)/2)], v];
+    u = BosonicExpOrder[Exp[-I t (l bd ** bd/2 + lb b ** b/2 + mu (nn + 1/2)/2)], v, "Ordering" -> "Disentangled"];
     wing[o_] := Coefficient[Expand[First @ Cases[u, Exp[z_] /; ! FreeQ[z, o] && FreeQ[z, nn] :> z, {0, Infinity}]], GeneralizedPower[NonCommutativeMultiply, o, 2]];
     om = 2 wing[bd]; rr = wing[b];
     x = Exp[2 Coefficient[Expand[First @ Cases[u, g : Power[_, z_] /; ! FreeQ[z, nn] :> Replace[g, {Power[E, y_] :> y, Power[s_, y_] :> y Log[s]}], {0, Infinity}]], nn]] - 2 rr om;
@@ -215,7 +215,7 @@ hCoupled = gp2 @ BosonicNormalOrder[Sum[mCoupled[[i, j]] (xop2[[i]] ** xop2[[j]]
 regimes = {{a2 -> 2, b2 -> 3, g0 -> 1/2, t -> 1/3}, {a2 -> 1, b2 -> 1/2, g0 -> 2, t -> 1/2}, {a2 -> -1, b2 -> 2, g0 -> 0, t -> 2/5}, {a2 -> 3, b2 -> 1, g0 -> -1, t -> 3/4}};
 hGen = gp2[Expand[(a2 q ** q + b2 p ** p + g0 (q ** p + p ** q))/2]];
 fGen = MatrixExp[t {{g0, b2}, {-a2, -g0}}];
-chk["C-053 osc 2 modes", Simplify[SOrderedSymbol[Exp[-I t (bd1 ** b1 + bd2 ** b2 + 1)], v2, {u1, u2}, 0] -
+chk["C-053 osc 2 modes", Simplify[SOrderedSymbol[Exp[-I t (bd1 ** b1 + bd2 ** b2 + 1)], v2, {u1, u2}, 0, GenerateConditions -> False] -
     4 E^(I t)/(1 + E^(I t))^2 Exp[-2 (E^(I t) - 1)/(E^(I t) + 1) (Conjugate[u1] u1 + Conjugate[u2] u2)]] === 0];
 chk["C-030 Cayley 1 mode", AllTrue[regimes, With[{w = wqp[Exp[-I t hGen] /. #], f = fGen /. #},
     With[{w0 = w /. {qx -> 0, px -> 0}},
@@ -252,5 +252,47 @@ chk["C-014 TMSV purity", With[{w = wqp2[Sech[r]^2 Exp[-Tanh[r] bd1 ** bd2] ** No
     Simplify[w - 4 Exp[-Cosh[2 r] (q1^2 + q2^2 + p1^2 + p2^2) - 2 Sinh[2 r] (q1 q2 - p1 p2)], r > 0] === 0 &&
     Simplify[Integrate[w^2, {q1, -Infinity, Infinity}, {q2, -Infinity, Infinity}, {p1, -Infinity, Infinity}, {p2, -Infinity, Infinity}, Assumptions -> r > 0]/(2 Pi)^2, r > 0] === 1]];
 chk["BME a f(N) direct", BosonicMatrixElement[{1, 2}, b ** (nn + 1)^(-1/2), v] === Sqrt[2/3]];
-Print["--- ideas still open (expect FAIL / unevaluated) ---"];
+chk["word beside e^(cN)", Module[{tau, ops},
+    ops = BosonicExpOrder[#, v] & /@ {bd ** b ** Exp[-tau nn], Exp[-tau nn] ** bd ** b, b ** Exp[-tau nn] ** bd};
+    FreeQ[ops, Times[___, _NonCommutativeMultiply | _NormalOrdered, ___, _NonCommutativeMultiply | _NormalOrdered, ___]] &&
+        Table[Simplify[BosonicMatrixElement[{k, k}, #, v] & /@ ops - {k, k, k + 1} E^(-tau k) {1, 1, E^-tau}], {k, 0, 3}] === ConstantArray[0, {4, 3}]]];
+chk["G-076 self-Kerr", Module[{u = Exp[-I K t GeneralizedPower[NonCommutativeMultiply, nn, 2]]},
+    Simplify[BosonicMatrixElement[{m, n}, u, v] - KroneckerDelta[m, n] E^(-I K t n^2)] === 0 &&
+    FullSimplify[BosonicMatrixElement[{be, al}, u /. t -> Pi/K, v, "Basis" -> "Coherent"] == BosonicMatrixElement[{be, -al}, 1, v, "Basis" -> "Coherent"]]]];
+chk["G-077 half revival", Module[{h = Exp[-I Pi/2 GeneralizedPower[NonCommutativeMultiply, nn, 2]], ov = BosonicMatrixElement[{#1, #2}, 1, v, "Basis" -> "Coherent"] &},
+    And @@ Table[Simplify[BosonicMatrixElement[{j, j}, h, v] == E^(-I Pi/4)/Sqrt[2] (1 + I (-1)^j)], {j, 0, 7}] &&
+    FullSimplify[BosonicMatrixElement[{be, al}, h, v, "Basis" -> "Coherent"] == E^(-I Pi/4)/Sqrt[2] (ov[be, al] + I ov[be, -al])]]];
+chk["G-079 Kerr a(t)", Module[{f = K (GeneralizedPower[NonCommutativeMultiply, nn, 2] - nn)},
+    BosonicExpOrder[Exp[I t f] ** b ** Exp[-I t f], v] === BosonicExpOrder[Exp[-2 I K t nn] ** b, v] &&
+    Simplify[BosonicMatrixElement[{n - 1, n}, Exp[I t f] ** b ** Exp[-I t f], v] - BosonicMatrixElement[{n - 1, n}, b ** Exp[-2 I K t (nn - 1)], v]] === 0]];
+chk["G-080 Kerr moments", Module[{f = K (GeneralizedPower[NonCommutativeMultiply, nn, 2] - nn)},
+    Table[Simplify[BosonicMatrixElement[{al, al}, Exp[I t f] ** GeneralizedPower[NonCommutativeMultiply, b, j] ** Exp[-I t f], v, "Basis" -> "Coherent"] -
+        al^j E^(-I K t j (j - 1)) Exp[al Conjugate[al] (E^(-2 I j K t) - 1)]], {j, 1, 3}] === {0, 0, 0} &&
+    Simplify[BosonicMatrixElement[{al, al}, Exp[I t f] ** nn ** Exp[-I t f], v, "Basis" -> "Coherent"] - al Conjugate[al]] === 0]];
+chk["G-081 cross-Kerr", Module[{x = Exp[I K t bd1 ** b1 ** bd2 ** b2] ** b1 ** Exp[-I K t bd1 ** b1 ** bd2 ** b2], o = BosonicExpOrder[Exp[-I K t bd2 ** b2] ** b1, v2]},
+    Simplify[BosonicMatrixElement[{{k, m}, {k2, m2}}, Exp[-I K t bd1 ** b1 ** bd2 ** b2], v2] - KroneckerDelta[k, k2] KroneckerDelta[m, m2] E^(-I K t k2 m2)] === 0 &&
+    BosonicExpOrder[x, v2] === o && BosonicExpOrder[x + b1, v2] === b1 + o]];
+chk["G-078 a+^2 a^2 exponent", Module[{u = Exp[-I K t GeneralizedPower[NonCommutativeMultiply, bd, 2] ** GeneralizedPower[NonCommutativeMultiply, b, 2]]},
+    BosonicExpOrder[u, v] === BosonicExpOrder[Exp[-I K t GeneralizedPower[NonCommutativeMultiply, nn, 2]] ** Exp[I K t nn], v] &&
+    Simplify[BosonicMatrixElement[{m, n}, u, v] - KroneckerDelta[m, n] E^(-I K t n (n - 1))] === 0 &&
+    Table[BosonicMatrixElement[{j, j}, u /. t -> Pi/K, v], {j, 0, 5}] === ConstantArray[1, 6]]];
+chk["G-079 zero difference", Module[{f = K (GeneralizedPower[NonCommutativeMultiply, nn, 2] - nn)},
+    BosonicExpSimplify[Exp[I t f] ** b ** Exp[-I t f] - Exp[-2 I K t nn] ** b, v] === 0]];
 chk["mode between",BosonicExpSimplify[(nn + 1)^(-1/2) ** b ** bd2 ** bd ** (nn + 1)^(-1/2), {{bd, bd2}, {b, b2}}] === bd2];
+chk["Mehler from <0|.|0>", With[{as = tau > 0 && Element[{x, y}, Reals]},
+    FullSimplify[Pi^(-1/2) Exp[-(x^2 + y^2)/2] BosonicMatrixElement[{0, 0}, BosonicExpOrder[Exp[Sqrt[2] x b - GeneralizedPower[NonCommutativeMultiply, b, 2]/2] ** Exp[-tau nn] **
+        Exp[Sqrt[2] y bd - GeneralizedPower[NonCommutativeMultiply, bd, 2]/2], v, Assumptions -> as], v] /
+        ((Pi (1 - E^(-2 tau)))^(-1/2) Exp[-((1 + E^(-2 tau)) (x^2 + y^2) - 4 E^-tau x y)/(2 (1 - E^(-2 tau)))]), as] === 1]];
+chk["C-012 position", With[{as = 0 < w < 1 && tau > 0 && Element[{x, y, x1, x2, y1, y2}, Reals]},
+    And[FullSimplify[BosonicMatrixElement[{{x1, x2}, {y1, y2}}, Exp[Log[w] (bd1 ** b1 + bd2 ** b2)], v2, "Basis" -> "Position", Assumptions -> as] /
+            (Pi^-1 (1 - w^2)^-1 Exp[-(1 + w^2)/(2 (1 - w^2)) (x1^2 + x2^2 + y1^2 + y2^2) + 2 w (x1 y1 + x2 y2)/(1 - w^2)]), as] === 1,
+        FullSimplify[BosonicMatrixElement[{x, y}, Exp[-tau (nn + 1/2)], v, "Basis" -> "Position", Assumptions -> as] /
+            ((2 Pi Sinh[tau])^(-1/2) Exp[-(x^2 + y^2)/(2 Tanh[tau]) + x y/Sinh[tau]]), as] === 1]]];
+chk["C-028 coordinate form", With[{as = Element[{x, y}, Reals] && Abs[w] < 1},
+    FullSimplify[BosonicMatrixElement[{x, y}, Exp[w GeneralizedPower[NonCommutativeMultiply, bd, 2]/2] ** NormalOrdered[Exp[-nn], v], v, "Basis" -> "Position", Assumptions -> as] /
+        (Pi^(-1/4) Exp[-y^2/2] Pi^(-1/4) (1 + w)^(-1/2) Exp[-(1 - w)/(1 + w) x^2/2]), as] === 1]];
+chk["P-013 <x|alpha>", With[{as = Element[{x, y}, Reals]},
+    FullSimplify[BosonicMatrixElement[{x, y}, Exp[al bd - Conjugate[al] b] ** NormalOrdered[Exp[-nn], v], v, "Basis" -> "Position", Assumptions -> as] /
+        (Pi^(-1/4) Exp[-y^2/2] Pi^(-1/4) Exp[-x^2/2 + Sqrt[2] al x - al^2/2 - al Conjugate[al]/2]), as] === 1]];
+Print["--- ideas still open (expect FAIL / unevaluated) ---"];
+chk["G-077 zero difference", BosonicExpSimplify[Exp[-I Pi/2 GeneralizedPower[NonCommutativeMultiply, nn, 2]] - E^(-I Pi/4)/Sqrt[2] (1 + I Exp[I Pi nn]), v] === 0];

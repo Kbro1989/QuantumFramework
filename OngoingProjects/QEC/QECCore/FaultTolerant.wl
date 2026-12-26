@@ -2,19 +2,16 @@
 
 Package["Wolfram`QuantumFramework`QEC`"]
 
-PackageExport[QECFaultTolerantCircuit]
+PackageScope[buildFaultTolerantCircuit]
 
 PackageScope[ftGateWord]
 PackageScope[ftGateInstructions]
 PackageScope[ftTwoQubitInstructions]
-PackageScope[ftRelocate]
-PackageScope[ftPreparation]
 PackageScope[ftMeasurement]
 PackageScope[ftCorrection]
 PackageScope[ftReadoutSupport]
 PackageScope[ftAssemble]
 PackageScope[ftLocations]
-PackageScope[faultTolerantData]
 PackageScope[$ftGadgetKinds]
 
 
@@ -39,7 +36,7 @@ PackageScope[$ftGadgetKinds]
 (* 7-qubit code is the transversal S^dagger, because the transversal S performs  *)
 (* the logical S^dagger (sec. 11.3, eq. 11.22): Y^7 = -Ybar.  So the assembler   *)
 (* never emits "the transversal version of the gate it was asked for" -- it asks *)
-(* QECTransversalGate which word has the requested LOGICAL action, and emits     *)
+(* the code which word has the requested LOGICAL action, and emits               *)
 (* that.  A protocol assembled by name would silently compute the conjugate      *)
 (* circuit.                                                                      *)
 (*                                                                              *)
@@ -77,17 +74,15 @@ PackageScope[$ftGadgetKinds]
 (* this is aimed at reproducing).                                                *)
 (* ============================================================================ *)
 
-QECFaultTolerantCircuit::usage = "QECFaultTolerantCircuit[circuit, code] gives the fault-tolerant simulation FT(C) of an ideal Clifford circuit, with each logical qubit encoded in a block of the code, each location replaced by its gadget, and an error correction gadget after every preparation, gate and storage gadget.\nThe circuit is a list of instructions on logical qubits, such as {{\"R\", 1}, {\"H\", 1}, {\"CNOT\", 1, 2}, {\"M\", 1}}.\nft[prop] gives a property; ft[\"Properties\"] lists them.";
-
-QECFaultTolerantCircuit::css = "The fault-tolerant protocol assembled here uses Steane error correction, which needs a CSS code.";
-QECFaultTolerantCircuit::logical = "This protocol encodes one logical qubit per block; the code given carries `1`.";
-QECFaultTolerantCircuit::location = "`1` is not a location this protocol has a gadget for. Locations are {\"R\", j}, {\"M\", j}, a one-qubit Clifford {g, j}, or a two-qubit gate {g, j, l}.";
-QECFaultTolerantCircuit::gate = "The code has no transversal gadget for a logical `1`. Transversal gates are limited to the Clifford group, and to the Cliffords this code's symmetry admits; QECTransversalGate[code, All] lists them.";
-QECFaultTolerantCircuit::qubit = "`1` is not a logical qubit of a circuit on `2`.";
-QECFaultTolerantCircuit::unprepared = "Logical qubit `1` is used before it is prepared. Start the circuit with {\"R\", `1`}.";
-QECFaultTolerantCircuit::measured = "Logical qubit `1` is used after it has been measured.";
-QECFaultTolerantCircuit::readout = "The code's logical Z is not a product of Z operators, so a transversal Z measurement does not read it.";
-QECFaultTolerantCircuit::noprop = "`1` is not a property of QECFaultTolerantCircuit. Use ft[\"Properties\"] for the list.";
+QECCircuit::ftcss = "The fault-tolerant protocol assembled here uses Steane error correction, which needs a CSS code.";
+QECCircuit::ftlogical = "This protocol encodes one logical qubit per block; the code given carries `1`.";
+QECCircuit::ftlocation = "`1` is not a location this protocol has a gadget for. Locations are \"Reset\" -> j, \"Measurement\" -> j for a measurement of Z, a one-qubit Clifford g -> j, or a two-qubit gate g -> {j, l}.";
+QECCircuit::oldform = "Gates are written as for QuantumCircuitOperator, gate -> qubits: `1`, not `2`.";
+QECCircuit::ftgate = "The code has no transversal gadget for a logical `1`. Transversal gates are limited to the Clifford group, and to the Cliffords this code's symmetry admits; code[\"TransversalGate\", All] lists them.";
+QECCircuit::ftqubit = "`1` is not a logical qubit of a circuit on `2`.";
+QECCircuit::unprepared = "Logical qubit `1` is used before it is prepared. Start the circuit with \"Reset\" -> `1`.";
+QECCircuit::measured = "Logical qubit `1` is used after it has been measured.";
+QECCircuit::readout = "The code's logical Z is not a product of Z operators, so a transversal Z measurement does not read it.";
 
 
 $ftGadgetKinds = {"Preparation", "Gate", "Storage", "Measurement", "ErrorCorrection"};
@@ -99,39 +94,16 @@ $ftGadgetKinds = {"Preparation", "Gate", "Storage", "Measurement", "ErrorCorrect
    rather than from the instruction list -- which is why this is not Length. *)
 ftLocations[instr_List, nq_Integer] := gadgetLocations[instr, nq]
 
-
-(* ---- moving a gadget onto a block ---- *)
-
-(* The EC gadget is written for data on qubits 1..n and its ancilla at an offset,
-   because that is all it ever needed.  Here the data is block b.  Every
-   instruction of that gadget touches either a data qubit (<= n) or an ancilla
-   qubit (> offset), so relocating it is a two-branch map and not a rewrite. *)
-ftRelocate[instr_List, n_Integer, offset_Integer, dataBase_Integer, ancillaBase_Integer] :=
-    With[{move = If[# <= n, dataBase + #, ancillaBase + # - offset] &},
-        Replace[instr, {
-            {op_String, q_Integer} :> {op, move[q]},
-            {op_String, x_Integer, y_Integer} :> {op, move[x], move[y]}
-        }, {1}]
-    ]
+acceptEitherSpelling[ftLocations];
 
 
 (* ---- the gadgets, one per kind of location ---- *)
 
-(* Preparation of an encoded |0>: reset the block and run the code's encoder.  Not
-   fault tolerant, and reported as such rather than assumed away. *)
-ftPreparation[a_Association, b_Integer] := ftPreparation[a, b, 1, "Encoder"]
-
-ftPreparation[a_Association, b_Integer, _Integer, "Encoder"] := With[{n = a["Qubits"], base = (b - 1) a["Qubits"]},
-    Join[
-        Table[{"R", base + q}, {q, n}],
-        codeEncodedZeroInstructions[a, base]
-    ]
-]
-
-(* Verified: the block itself is the kept copy, and the first n qubits of its own
-   error-correction workspace -- idle at this point -- are the checker. *)
-ftPreparation[a_Association, b_Integer, blocks_Integer, "Verified"] := With[{n = a["Qubits"]},
-    verifiedZeroInstructions[a, (b - 1) n, blocks n + (b - 1) ancillaWidth[a, "Verified"]]
+(* Preparation of an encoded |0> on block b.  When it is verified the block itself is the
+   kept copy, and the first n qubits of its own error-correction workspace -- idle at this
+   point -- are the checker. *)
+ftPreparation[a_Association, b_Integer, blocks_Integer, mode_String] := With[{n = a["Qubits"]},
+    encodedZeroPreparation[a, mode, (b - 1) n, blocks n + (b - 1) ancillaWidth[a, mode]]
 ]
 
 (* Measurement of the logical Z: measure every qubit of the block.  The logical bit
@@ -139,30 +111,20 @@ ftPreparation[a_Association, b_Integer, blocks_Integer, "Verified"] := With[{n =
    Z-type generators over the same outcomes are the X syndrome -- which is why a
    transversal measurement is already a fault-tolerant one and needs no gadget of
    its own. *)
-ftMeasurement[a_Association, b_Integer] := With[{n = a["Qubits"], base = (b - 1) a["Qubits"]},
-    Table[{"M", base + q}, {q, n}]
-]
+ftMeasurement[a_Association, b_Integer] := blockGate["M", (b - 1) a["Qubits"], a["Qubits"]]
 
 (* Where the logical bit lives inside those n outcomes. *)
-ftReadoutSupport[a_Association] := With[
-    {n = a["Qubits"], z = First[codeLogicalVectors[a]["Z"]]},
-    If[ Total[z[[1 ;; n]]] =!= 0,
-        Message[QECFaultTolerantCircuit::readout]; $Failed,
-        Flatten @ Position[z[[n + 1 ;; 2 n]], 1]
-    ]
-]
+ftReadoutSupport[a_Association] := zReadout[First[codeLogicalVectors[a]["Z"]], a["Qubits"]]
 
-(* The error correction gadget, moved onto block b with that block's own ancilla
-   workspace -- one workspace per block, so that the ECs of one layer can run in
-   parallel rather than queueing on a shared ancilla. *)
-ftCorrection[a_Association, b_Integer, blocks_Integer, order_String] := ftCorrection[a, b, blocks, order, "Encoder"]
+(* the qubits a logical Z acts on, when it is made of Z operators only *)
+zReadout[z_List, n_Integer] /; Total[z[[1 ;; n]]] =!= 0 := qecMessageFailure[QECCircuit::readout]
+zReadout[z_List, n_Integer] := Flatten @ Position[z[[n + 1 ;; 2 n]], 1]
 
-ftCorrection[a_Association, b_Integer, blocks_Integer, order_String, mode_String] := With[
-    {n = a["Qubits"]},
-    ftRelocate[
-        Catenate[steanePieces[a, n, order, mode][[All, 2]]], n, n,
-        (b - 1) n, blocks n + (b - 1) ancillaWidth[a, mode]
-    ]
+(* The error correction gadget on block b, with that block's own ancilla workspace --
+   one workspace per block, so that the ECs of one layer can run in parallel rather
+   than queueing on a shared ancilla. *)
+ftCorrection[a_Association, b_Integer, blocks_Integer, order_String, mode_String] := Catenate[
+    steanePieces[a, blocks a["Qubits"] + (b - 1) ancillaWidth[a, mode], order, mode, (b - 1) a["Qubits"]][[All, 2]]
 ]
 
 (* The gate gadget: the transversal word whose LOGICAL action is the gate asked
@@ -173,28 +135,23 @@ ftCorrection[a_Association, b_Integer, blocks_Integer, order_String, mode_String
    thing with three times the locations.  The words are the fallback, and they are
    what makes the search exhaustive: they cover all 24 one-qubit Cliffords, named
    or not. *)
-ftGateWord[a_Association, g_String] := ftGateWord[a, g] = SelectFirst[
+ftGateWord[a_Association, g_String] := qecMemoKey[ftGateWord[a, g]] = SelectFirst[
     Join[$transversalOneQubitGates, transversalCliffordWords[1]],
     transversalValidQ[a, #, 1] &&
         transversalName[transversalLogicalAction[a, #, 1], 1] === g &,
     Missing["NoGadget", g]
 ]
 
-ftGateInstructions[a_Association, g_String, b_Integer] := With[
-    {n = a["Qubits"], word = ftGateWord[a, g]},
-    If[ MissingQ[word],
-        $Failed,
-        registerLift[transversalInstructions[word, n], n, b]
-    ]
+ftGateInstructions[a_Association, g_String, b_Integer] := Replace[
+    ftGateWord[a, g],
+    {_Missing -> $Failed, word_ :> transversalInstructions[word, a["Qubits"], {b}]}
 ]
 
-ftTwoQubitInstructions[a_Association, g_String, c_Integer, t_Integer] := With[
-    {n = a["Qubits"]},
-    If[ transversalValidQ[a, g, 2] && transversalName[transversalLogicalAction[a, g, 2], 2] === g,
-        Table[{g, registerIndex[n, c, q], registerIndex[n, t, q]}, {q, n}],
-        $Failed
-    ]
-]
+ftTwoQubitInstructions[a_Association, g_String, c_Integer, t_Integer] /;
+        transversalValidQ[a, g, 2] && transversalName[transversalLogicalAction[a, g, 2], 2] === g :=
+    transversalInstructions[g, a["Qubits"], {c, t}]
+
+ftTwoQubitInstructions[_Association, _String, _Integer, _Integer] := $Failed
 
 
 (* ---- the assembly ---- *)
@@ -208,142 +165,150 @@ ftTwoQubitInstructions[a_Association, g_String, c_Integer, t_Integer] := With[
    The measurement record is tracked while emitting, not recovered afterwards: the
    n outcomes of a measurement gadget sit in the middle of a record otherwise made
    of EC outcomes, and their positions are what a decoder needs. *)
-ftAssemble[a_Association, circuit_List, blocks_Integer, order_String] := ftAssemble[a, circuit, blocks, order, "Encoder"]
+ftAssemble[a_Association, circuit_List, blocks_Integer, order_String, mode_String] := Catch[
+    With[
+        {support = Replace[ftReadoutSupport[a], f_ ? FailureQ :> Throw[f, "FaultTolerantCircuit"]],
+         ctx = <|"Code" -> a, "Circuit" -> circuit, "Blocks" -> blocks, "Order" -> order, "Mode" -> mode|>},
+        ftCollect[a["Qubits"], support, ftEmissions[ctx]]
+    ],
+    "FaultTolerantCircuit"
+]
 
-ftAssemble[a_Association, circuit_List, blocks_Integer, order_String, mode_String] := Catch[Module[
-    {n = a["Qubits"], support, layers, status, out, rows, readouts, records, emit, touched, heralds, checks},
+(* Every gadget, in emission order: the layers are folded over with the status of
+   each block ("Unprepared", "Live", "Measured") as the only state, and each gadget
+   is sown as it is emitted. *)
+ftEmissions[ctx_Association] := Catenate @ Last @ Reap[
+    Fold[ftLayer[ctx, #1, #2] &, ConstantArray["Unprepared", ctx["Blocks"]], circuitSchedule[ctx["Circuit"], ctx["Blocks"]]]
+]
 
-    support = ftReadoutSupport[a];
-    If[support === $Failed, Throw[$Failed, "QECFaultTolerantCircuit"]];
+(* One layer: its locations in order, then a storage gadget for every live block
+   nobody touched, then an error correction on every live block.  Returns the
+   status after the layer.
 
-    layers = circuitSchedule[circuit, blocks];
-    status = ConstantArray["Unprepared", blocks];
-    out = Internal`Bag[];
-    rows = Internal`Bag[];
-    readouts = <||>;
-    records = 0;
-    heralds = 0;
-    checks = Internal`Bag[];
-
-    (* The herald checks of a verified gadget are positions among ITS heralds;
-       shifted by the heralds already emitted they become positions in the whole
-       record of heralds. *)
-    emit[kind_, location_, bs_List, instr_List, hc_List] := (
-        Internal`StuffBag[checks, {heralds + #[[1]], #[[2]]} & /@ hc, 1];
-        heralds += Count[instr, {"MH", _}];
-        emit[kind, location, bs, instr]
-    );
-
-    emit[kind_, location_, bs_List, instr_List] := (
-        Internal`StuffBag[out, instr, 1];
-        Internal`StuffBag[rows, <|
-            "Gadget" -> kind, "Location" -> location, "Blocks" -> bs,
-            "Instructions" -> Length[instr]
-        |>];
-        records += Count[instr, {"M", _}];
-    );
-
-    Do[
-        touched = {};
-        Do[
-            Module[{step = circuit[[i]], op = First[circuit[[i]]], qs, instr},
-                qs = Rest[step];
-                If[ ! AllTrue[qs, 1 <= # <= blocks &],
-                    Message[QECFaultTolerantCircuit::qubit, First[Select[qs, ! (1 <= # <= blocks) &]], blocks];
-                    Throw[$Failed, "QECFaultTolerantCircuit"]
-                ];
-                touched = Join[touched, qs];
-                Which[
-                    op === "R",
-                        emit["Preparation", step, qs, ftPreparation[a, First[qs], blocks, mode],
-                            If[mode === "Verified", {{Range[n], verificationChecks[a, "Z"]}}, {}]];
-                        status[[First[qs]]] = "Live",
-
-                    AnyTrue[qs, status[[#]] === "Unprepared" &],
-                        Message[QECFaultTolerantCircuit::unprepared, First[Select[qs, status[[#]] === "Unprepared" &]]];
-                        Throw[$Failed, "QECFaultTolerantCircuit"],
-
-                    AnyTrue[qs, status[[#]] === "Measured" &],
-                        Message[QECFaultTolerantCircuit::measured, First[Select[qs, status[[#]] === "Measured" &]]];
-                        Throw[$Failed, "QECFaultTolerantCircuit"],
-
-                    op === "M",
-                        emit["Measurement", step, qs, ftMeasurement[a, First[qs]]];
-                        readouts[First[qs]] = records - n + support;
-                        status[[First[qs]]] = "Measured",
-
-                    Length[qs] === 1,
-                        instr = ftGateInstructions[a, op, First[qs]];
-                        If[instr === $Failed, Message[QECFaultTolerantCircuit::gate, op]; Throw[$Failed, "QECFaultTolerantCircuit"]];
-                        emit["Gate", step, qs, instr],
-
-                    Length[qs] === 2,
-                        instr = ftTwoQubitInstructions[a, op, qs[[1]], qs[[2]]];
-                        If[instr === $Failed, Message[QECFaultTolerantCircuit::gate, op]; Throw[$Failed, "QECFaultTolerantCircuit"]];
-                        emit["Gate", step, qs, instr],
-
-                    True,
-                        Message[QECFaultTolerantCircuit::location, step];
-                        Throw[$Failed, "QECFaultTolerantCircuit"]
-                ]
-            ],
-            {i, layers[[L]]}
-        ];
-
-        (* Storage gadgets: a live block nobody touched this layer is waiting, and a
-           wait is a location.  It emits nothing -- the idle slots of the assembled
-           circuit are where its faults live -- but it is a gadget, and it earns an
-           error correction gadget like any other. *)
-        Do[
-            If[status[[b]] === "Live" && ! MemberQ[touched, b],
-                emit["Storage", {"Wait", b}, {b}, {}]
-            ],
-            {b, blocks}
-        ];
-
-        (* And the correction, on every block that is live at the end of the layer:
-           after preparation, gate and storage gadgets, never after a measurement. *)
-        Do[
-            If[status[[b]] === "Live",
-                emit["ErrorCorrection", {"EC", b}, {b}, ftCorrection[a, b, blocks, order, mode],
-                    piecesHeraldChecks[steanePieces[a, n, order, mode]]]
-            ],
-            {b, blocks}
-        ],
-        {L, Length[layers]}
+   Storage gadgets: a live block nobody touched this layer is waiting, and a wait
+   is a location.  It emits nothing -- the idle slots of the assembled circuit are
+   where its faults live -- but it is a gadget, and it earns an error correction
+   gadget like any other.  The error corrections come after preparation, gate and
+   storage gadgets, never after a measurement. *)
+ftLayer[ctx_Association, status_List, layer_List] := With[
+    {after = Fold[ftStep[ctx, #1, ctx["Circuit"][[#2]]] &, status, layer],
+     touched = Catenate[Rest /@ ctx["Circuit"][[layer]]],
+     n = ctx["Code"]["Qubits"]},
+    {live = Select[Range[ctx["Blocks"]], after[[#]] === "Live" &]},
+    Scan[Sow[ftEmission["Storage", {"Wait", #}, {#}, {}]] &, Complement[live, touched]];
+    Scan[
+        Sow[ftEmission["ErrorCorrection", {"EC", #}, {#},
+            ftCorrection[ctx["Code"], #, ctx["Blocks"], ctx["Order"], ctx["Mode"]],
+            piecesHeraldChecks[steanePieces[ctx["Code"], n, ctx["Order"], ctx["Mode"]]]]] &,
+        live
     ];
+    after
+]
 
+(* One location of the circuit: its gadget is sown, the new status is returned, and a
+   location that cannot be built throws the refusal out of the whole assembly. *)
+ftStep[ctx_Association, status_List, step : {op_, qs___}] := With[
+    {a = ctx["Code"], blocks = ctx["Blocks"], bs = {qs}},
+    Which[
+        ! AllTrue[bs, 1 <= # <= blocks &],
+            ftRefuse[qecMessageFailure[QECCircuit::ftqubit, First[Select[bs, ! (1 <= # <= blocks) &]], blocks]],
+        ! DuplicateFreeQ[bs],
+            ftRefuse[qecMessageFailure[QECCircuit::blocks, op, Length[bs], bs]],
+        (* a preparation or a measurement is of one block *)
+        MatchQ[op, "R" | "M"] && Length[bs] > 1,
+            ftRefuse[qecMessageFailure[QECCircuit::ftlocation, instructionRule[step]]],
+        op === "R",
+            Sow[ftEmission["Preparation", step, bs, ftPreparation[a, First[bs], blocks, ctx["Mode"]],
+                preparationChecks[a, ctx["Mode"]]]];
+            ReplacePart[status, First[bs] -> "Live"],
+        MemberQ[status[[bs]], "Unprepared"],
+            ftRefuse[qecMessageFailure[QECCircuit::unprepared, First[Select[bs, status[[#]] === "Unprepared" &]]]],
+        MemberQ[status[[bs]], "Measured"],
+            ftRefuse[qecMessageFailure[QECCircuit::measured, First[Select[bs, status[[#]] === "Measured" &]]]],
+        op === "M",
+            Sow[ftEmission["Measurement", step, bs, ftMeasurement[a, First[bs]]]];
+            ReplacePart[status, First[bs] -> "Measured"],
+        Length[bs] === 1,
+            Sow[ftEmission["Gate", step, bs, ftGadget[ftGateInstructions[a, op, First[bs]], op]]];
+            status,
+        Length[bs] === 2,
+            Sow[ftEmission["Gate", step, bs, ftGadget[ftTwoQubitInstructions[a, op, bs[[1]], bs[[2]]], op]]];
+            status,
+        True,
+            ftRefuse[qecMessageFailure[QECCircuit::ftlocation, First[instructionRules[{step}]]]]
+    ]
+]
+
+ftRefuse[failure_] := Throw[failure, "FaultTolerantCircuit"]
+
+ftGadget[f_ ? FailureQ, op_] := ftRefuse[qecMessageFailure[QECCircuit::ftgate, op]]
+ftGadget[instr_List, _] := instr
+
+ftEmission[kind_String, location_, bs_List, instr_List, checks_List : {}] :=
+    <|"Gadget" -> kind, "Location" -> location, "Blocks" -> bs, "Instructions" -> instr, "Checks" -> checks|>
+
+(* The measurement record is tracked from the gadgets, not recovered from the
+   instructions: the n outcomes of a measurement gadget sit in the middle of a
+   record otherwise made of EC outcomes, and their positions are what a decoder
+   needs.  Likewise the herald checks of a verified gadget are positions among ITS
+   heralds; shifted by the heralds emitted before it they become positions in the
+   whole record of heralds. *)
+ftCollect[n_Integer, support_List, ems_List] := With[
+    {instrs = Lookup[ems, "Instructions", {}]},
+    {recordsAfter = Accumulate[Count[#, {"M", _}] & /@ instrs]},
     <|
-        "Instructions" -> Internal`BagPart[out, All],
-        "Gadgets" -> Internal`BagPart[rows, All],
-        "Readouts" -> readouts,
-        "Measurements" -> records,
-        "HeraldChecks" -> Internal`BagPart[checks, All]
+        "Instructions" -> Catenate[instrs],
+        "Gadgets" -> (<|"Gadget" -> #["Gadget"], "Location" -> #["Location"], "Blocks" -> #["Blocks"],
+            "Instructions" -> Length[#["Instructions"]]|> & /@ ems),
+        (* one entry per measurement, in order: a block can be prepared and measured again *)
+        "Readouts" -> MapThread[
+            If[#1["Gadget"] === "Measurement", First[#1["Blocks"]] -> #2 - n + support, Nothing] &,
+            {ems, recordsAfter}
+        ],
+        "Measurements" -> Last[recordsAfter, 0],
+        "HeraldChecks" -> joinHeraldChecks[{#["Instructions"], #["Checks"]} & /@ ems]
     |>
-], "QECFaultTolerantCircuit"]
+]
 
 
 (* ---- construction ---- *)
 
-Options[QECFaultTolerantCircuit] = {"Order" -> "BitFlipFirst", "Ancilla" -> "Encoder"};
+Options[buildFaultTolerantCircuit] = {"Order" -> "BitFlipFirst", "Ancilla" -> "Encoder"};
 
-QECFaultTolerantCircuit[circuit_List, code_QECCode, opts : OptionsPattern[]] := Module[
-    {a = First[code], blocks, order, mode, assembled},
+(* The old spellings -- a tuple per instruction, or the layer's short names "R", "M",
+   "Sdg" in a rule -- say how they are written now. *)
+(* The record of QECCircuit[code, "FaultTolerant"[circuit]], or the refusal. *)
+buildFaultTolerantCircuit[circuit_List, code_QECCode, opts : OptionsPattern[buildFaultTolerantCircuit]] /; AnyTrue[circuit, oldInstructionQ] := With[
+    {first = First[Select[circuit, oldInstructionQ]]},
+    With[{new = instructionRule[instructionTuple[first]]},
+        Message[QECCircuit::oldform, new, first];
+        Failure["InvalidArguments", <|"MessageTemplate" :> QECCircuit::oldform,
+            "MessageParameters" -> {new, first}|>]
+    ]
+]
 
-    order = OptionValue["Order"];
-    mode = OptionValue["Ancilla"];
-    blocks = Max[Cases[circuit, {_String, qs__Integer} :> Max[{qs}]], 0];
+(* a measurement of anything but Z on one block *)
+buildFaultTolerantCircuit[circuit_List, _QECCode, OptionsPattern[buildFaultTolerantCircuit]] /; AnyTrue[circuit, otherMeasurementQ] :=
+    qecMessageFailure[QECCircuit::ftlocation, First[Select[circuit, otherMeasurementQ]]]
 
+otherMeasurementQ[x_] := MatchQ[x, _Wolfram`QuantumFramework`QuantumMeasurementOperator] && ! zMeasurementQ[x]
+
+buildFaultTolerantCircuit[gates_List, code_QECCode, opts : OptionsPattern[buildFaultTolerantCircuit]] /; AllTrue[gates, publicInstructionQ] :=
+    faultTolerantCircuit[instructionTuples[gates], code, opts]
+
+
+faultTolerantCircuit[circuit_List, code_QECCode, opts : OptionsPattern[buildFaultTolerantCircuit]] := With[
+    {a = First[code], order = OptionValue["Order"], mode = OptionValue["Ancilla"],
+     blocks = Max[Cases[circuit, {_String, qs__Integer} :> Max[{qs}]], 0]},
     Which[
-        ! codeCSSQ[a], Message[QECFaultTolerantCircuit::css]; $Failed,
-        codeLogicalQubits[a] =!= 1, Message[QECFaultTolerantCircuit::logical, codeLogicalQubits[a]]; $Failed,
-        blocks === 0, Message[QECFaultTolerantCircuit::location, circuit]; $Failed,
-        ! MemberQ[$ancillaModes, mode], Message[QECErrorCorrection::ancilla, mode, $ancillaModes]; $Failed,
+        ! codeCSSQ[a], qecMessageFailure[QECCircuit::ftcss],
+        codeLogicalQubits[a] =!= 1, qecMessageFailure[QECCircuit::ftlogical, codeLogicalQubits[a]],
+        blocks === 0, qecMessageFailure[QECCircuit::ftlocation, instructionRules[circuit]],
+        ! choiceQ[$ancillaModes, mode], qecMessageFailure[QECCircuit::ancilla, mode, $ancillaModes],
+        ! choiceQ[{"BitFlipFirst", "PhaseFirst"}, order], qecMessageFailure[QECCircuit::order, order],
         True,
-            assembled = ftAssemble[a, circuit, blocks, order, mode];
-            If[ assembled === $Failed,
-                $Failed,
-                QECFaultTolerantCircuit[<|
+            Replace[ftAssemble[a, circuit, blocks, order, mode],
+                assembled_Association :> <|
                     "Code" -> a,
                     "Circuit" -> circuit,
                     "Blocks" -> blocks,
@@ -352,7 +317,7 @@ QECFaultTolerantCircuit[circuit_List, code_QECCode, opts : OptionsPattern[]] := 
                     (* data blocks first, then one EC workspace per block *)
                     "Qubits" -> blocks (a["Qubits"] + ancillaWidth[a, mode]),
                     assembled
-                |>]
+                |>
             ]
     ]
 ]
@@ -360,69 +325,50 @@ QECFaultTolerantCircuit[circuit_List, code_QECCode, opts : OptionsPattern[]] := 
 
 (* ---- properties ---- *)
 
-$faultTolerantProperties = {
-    "Code", "Circuit", "Blocks", "LogicalQubits", "Qubits", "Instructions",
-    "InstructionCount", "Depth", "Locations", "CircuitLocations", "Measurements",
-    "Readouts", "Gadgets", "GadgetCounts", "GadgetInstructions", "GateCounts",
-    "QuantumCircuitOperator", "Diagram", "SizeOverhead",
-    "QubitOverhead", "DepthOverhead", "Overheads", "OpenAssumptions", "Ancilla", "HeraldChecks", "Properties"
+gadgetPropertyNames["FaultTolerant"] = {
+    "Circuit", "Blocks", "LogicalQubits", "Locations", "CircuitLocations", "Readouts", "Gadgets",
+    "GadgetCounts", "GadgetInstructions", "SizeOverhead", "QubitOverhead", "DepthOverhead", "Overheads",
+    "OpenAssumptions", "Ancilla", "HeraldChecks"
 };
 
-faultTolerantData[QECFaultTolerantCircuit[a_Association]] := a
 
-QECFaultTolerantCircuit[_Association]["Properties"] := $faultTolerantProperties
+gadgetProperty["FaultTolerant", a_Association, prop : ("Blocks" | "Readouts")] := a[prop]
+gadgetProperty["FaultTolerant", a_Association, "Circuit"] := instructionRules[a["Circuit"]]
 
-QECFaultTolerantCircuit[a_Association][prop : ("Circuit" | "Blocks" | "Qubits" |
-    "Instructions" | "Readouts" | "Measurements")] := a[prop]
+gadgetProperty["FaultTolerant", a_Association, "Ancilla"] := Lookup[a, "Ancilla", "Encoder"]
+gadgetProperty["FaultTolerant", a_Association, "HeraldChecks"] := Lookup[a, "HeraldChecks", {}]
+gadgetProperty["FaultTolerant", a_Association, "LogicalQubits"] := a["Blocks"]
 
-QECFaultTolerantCircuit[a_Association]["Code"] := QECCode[a["Code"]]
-QECFaultTolerantCircuit[a_Association]["Ancilla"] := Lookup[a, "Ancilla", "Encoder"]
-QECFaultTolerantCircuit[a_Association]["HeraldChecks"] := Lookup[a, "HeraldChecks", {}]
-QECFaultTolerantCircuit[a_Association]["LogicalQubits"] := a["Blocks"]
-QECFaultTolerantCircuit[a_Association]["InstructionCount"] := Length[a["Instructions"]]
-QECFaultTolerantCircuit[a_Association]["Depth"] := gadgetDepth[a["Instructions"], a["Qubits"]]
-QECFaultTolerantCircuit[a_Association]["GateCounts"] := gadgetGateCounts[a["Instructions"]]
-QECFaultTolerantCircuit[a_Association]["QuantumCircuitOperator"] :=
-    gadgetCircuitOperator[a["Instructions"]]
-QECFaultTolerantCircuit[a_Association]["Diagram"] := gadgetDiagram[a["Instructions"]]
-
-QECFaultTolerantCircuit[a_Association]["Gadgets"] := Dataset[a["Gadgets"]]
+gadgetProperty["FaultTolerant", a_Association, "Gadgets"] := Dataset[a["Gadgets"]]
 
 (* The instructions of the gadgets of one kind, in order.  The table is in emission
    order and each row carries its own length, so the slices are cumulative sums --
    a gadget never has to be recognised by looking at its gates. *)
-QECFaultTolerantCircuit[a_Association]["GadgetInstructions", kind_] := Module[
-    {rows = a["Gadgets"], kinds = Flatten[{kind}], edges},
-    edges = Prepend[Accumulate[#["Instructions"] & /@ rows], 0];
-    Catenate @ Table[
-        If[ MemberQ[kinds, rows[[j]]["Gadget"]],
-            Take[a["Instructions"], {edges[[j]] + 1, edges[[j + 1]]}],
-            {}
-        ],
-        {j, Length[rows]}
-    ]
+gadgetProperty["FaultTolerant", a_Association, "GadgetInstructions", kind_] := instructionRules @ Catenate @ Pick[
+    TakeList[a["Instructions"], #["Instructions"] & /@ a["Gadgets"]],
+    MemberQ[Flatten[{kind}], #["Gadget"]] & /@ a["Gadgets"]
 ]
-QECFaultTolerantCircuit[a_Association]["GadgetCounts"] := Counts[#["Gadget"] & /@ a["Gadgets"]]
+gadgetProperty["FaultTolerant", a_Association, "GadgetCounts"] := Counts[#["Gadget"] & /@ a["Gadgets"]]
 
 (* Locations, both sides, counted the same way: instructions plus waits. *)
-QECFaultTolerantCircuit[a_Association]["Locations"] := ftLocations[a["Instructions"], a["Qubits"]]
-QECFaultTolerantCircuit[a_Association]["CircuitLocations"] := ftLocations[a["Circuit"], a["Blocks"]]
+gadgetProperty["FaultTolerant", a_Association, "Locations"] := ftLocations[a["Instructions"], a["Qubits"]]
+gadgetProperty["FaultTolerant", a_Association, "CircuitLocations"] := ftLocations[a["Circuit"], a["Blocks"]]
 
-QECFaultTolerantCircuit[a_Association]["SizeOverhead"] :=
-    QECFaultTolerantCircuit[a]["Locations"] / QECFaultTolerantCircuit[a]["CircuitLocations"]
+gadgetProperty["FaultTolerant", a_Association, "SizeOverhead"] :=
+    gadgetProperty["FaultTolerant", a, "Locations"] / gadgetProperty["FaultTolerant", a, "CircuitLocations"]
 
-QECFaultTolerantCircuit[a_Association]["QubitOverhead"] := a["Qubits"] / a["Blocks"]
+gadgetProperty["FaultTolerant", a_Association, "QubitOverhead"] := a["Qubits"] / a["Blocks"]
 
-QECFaultTolerantCircuit[a_Association]["DepthOverhead"] :=
-    QECFaultTolerantCircuit[a]["Depth"] / Length[circuitSchedule[a["Circuit"], a["Blocks"]]]
+gadgetProperty["FaultTolerant", a_Association, "DepthOverhead"] :=
+    gadgetDepth[a["Instructions"], a["Qubits"]] / Length[circuitSchedule[a["Circuit"], a["Blocks"]]]
 
-QECFaultTolerantCircuit[a_Association]["Overheads"] := <|
-    "Size" -> QECFaultTolerantCircuit[a]["SizeOverhead"],
-    "Qubits" -> QECFaultTolerantCircuit[a]["QubitOverhead"],
-    "Depth" -> QECFaultTolerantCircuit[a]["DepthOverhead"]
+gadgetProperty["FaultTolerant", a_Association, "Overheads"] := <|
+    "Size" -> gadgetProperty["FaultTolerant", a, "SizeOverhead"],
+    "Qubits" -> gadgetProperty["FaultTolerant", a, "QubitOverhead"],
+    "Depth" -> gadgetProperty["FaultTolerant", a, "DepthOverhead"]
 |>
 
-QECFaultTolerantCircuit[a_Association]["OpenAssumptions"] /; Lookup[a, "Ancilla", "Encoder"] === "Verified" := {
+gadgetProperty["FaultTolerant", a_Association, "OpenAssumptions"] /; Lookup[a, "Ancilla", "Encoder"] === "Verified" := {
     "Every encoded |0> -- the preparation gadgets and the ancillas of every error \
 correction gadget -- is verified against a second copy and post-selected (Got26 \
 fig. 13.3); a rejected preparation has to be repeated, and the acceptance is part \
@@ -433,7 +379,7 @@ set (Def 10.5) needs the constructions of chapter 13.",
 the emitted circuit has no classically conditioned instruction."
 }
 
-QECFaultTolerantCircuit[a_Association]["OpenAssumptions"] := {
+gadgetProperty["FaultTolerant", a_Association, "OpenAssumptions"] := {
     "Preparation of an encoded |0> uses the code's own encoder, which is not fault \
 tolerant (Got26 Procedure 6.6); so do the ancillas of every error correction \
 gadget. Fault-tolerant preparation is chapter 13 work.",
@@ -442,30 +388,3 @@ set (Def 10.5) needs the constructions of chapter 13.",
     "Corrections are carried in the Pauli frame (sec. 12.5.2) rather than applied, so \
 the emitted circuit has no classically conditioned instruction."
 }
-
-QECFaultTolerantCircuit[a_Association][prop_String] :=
-    (Message[QECFaultTolerantCircuit::noprop, prop]; Missing["NotFound", prop])
-
-
-(* ---- formatting ---- *)
-
-QECFaultTolerantCircuit /: MakeBoxes[
-    obj : QECFaultTolerantCircuit[a_Association] /; KeyExistsQ[a, "Gadgets"],
-    form : (StandardForm | TraditionalForm)
-] := BoxForm`ArrangeSummaryBox[
-    QECFaultTolerantCircuit,
-    obj,
-    None,
-    {
-        BoxForm`SummaryItem[{"Logical qubits: ", a["Blocks"]}],
-        BoxForm`SummaryItem[{"Qubits: ", a["Qubits"]}],
-        BoxForm`SummaryItem[{"Gadgets: ", Length[a["Gadgets"]]}]
-    },
-    {
-        BoxForm`SummaryItem[{"Code: ", QECCode[a["Code"]]["Parameters"]}],
-        BoxForm`SummaryItem[{"Locations: ", obj["Locations"]}],
-        BoxForm`SummaryItem[{"Size overhead: ", N[obj["SizeOverhead"]]}]
-    },
-    form,
-    "Interpretable" -> False
-]

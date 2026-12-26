@@ -2,6 +2,7 @@
 
 Package["Wolfram`QuantumFramework`QEC`"]
 
+PackageScope[magicGate]
 PackageScope[magicStateInstructions]
 PackageScope[magicTestInstructions]
 PackageScope[magicTestHeraldChecks]
@@ -50,11 +51,11 @@ $nonCliffordOps = {"T", "Tdg"};
 
 (* A logical X representative with no support on the pivots of the row-reduced X
    checks, so the fan-out never writes into a qubit the checks still need in |0>. *)
-magicWire[a_Association] := magicWire[a] = With[{n = a["Qubits"]},
-    With[{basis = gf2Basis[Select[a["CheckMatrix"], Total[#[[n + 1 ;; 2 n]]] === 0 &][[All, 1 ;; n]]],
-          xbar = First[codeLogicalVectors[a]["X"]][[1 ;; n]]},
-        Flatten @ Position[gf2Reduce[basis, xbar], 1]
-    ]
+magicWire[a_Association] := qecMemoKey[magicWire[a]] = With[
+    {n = a["Qubits"]},
+    {basis = gf2Basis[cssChecks[a, "X"]],
+     xbar = First[codeLogicalVectors[a]["X"]][[1 ;; n]]},
+    Flatten @ Position[gf2Reduce[basis, xbar], 1]
 ]
 
 (* T|+> (or T^dagger|+> for "Tdg") on the first qubit of that support, fanned out,
@@ -64,7 +65,7 @@ magicStateInstructions[a_Association, offset_Integer, gate_String : "T"] := With
     {support = magicWire[a]},
     Join[
         {{"H", offset + First[support]}, {gate, offset + First[support]}},
-        Table[{"CNOT", offset + First[support], offset + q}, {q, Rest[support]}],
+        Thread[{"CNOT", offset + First[support], offset + Rest[support]}],
         cssZeroInstructions[a, offset]
     ]
 ]
@@ -76,25 +77,60 @@ magicStateInstructions[a_Association, offset_Integer, gate_String : "T"] := With
    block + 1 .. block + n, cat qubits cat + 1 .. cat + n and one check qubit.  The
    readout is n heralds whose parity is the eigenvalue. *)
 magicTestInstructions[a_Association, block_Integer, cat_Integer, check_Integer] := With[
-    {n = a["Qubits"], cq = Range[cat + 1, cat + a["Qubits"]]},
+    {n = a["Qubits"]},
+    {cq = Range[cat + 1, cat + n]},
     Join[
         catInstructions[cq, check, catCheckPairs[n], 1],
         Catenate @ Table[
             {{"Sdg", block + i}, {"T", block + i}, {"CNOT", cat + i, block + i}, {"T", block + i}},
             {i, n}
         ],
-        Table[{"H", q}, {q, cq}],
-        Table[{"MH", q}, {q, cq}]
+        Thread[{"H", cq}],
+        Thread[{"MH", cq}]
     ]
 ]
 
 (* The cat's checks read zero one by one; the readout's parity must be even, i.e.
    the eigenvalue +1. *)
-magicTestHeraldChecks[a_Association] := With[{n = a["Qubits"], k = Length[catCheckPairs[a["Qubits"]]]},
+magicTestHeraldChecks[a_Association] := With[
+    {n = a["Qubits"]},
+    {k = Length[catCheckPairs[n]]},
     Join[
         Table[{{j}, {{1}}}, {j, k}],
         {{Range[k + 1, k + n], {ConstantArray[1, n]}}}
     ]
+]
+
+
+(* ---- which gate the construction performs ---- *)
+
+(* "T" or "Tdg", or Missing when the construction does not work on this code.
+
+   The correction after the injection is a transversal S, so transversal S has to be a
+   logical gate, S or S^dagger; the magic state is then T|+_L> or T^dagger|+_L>, for the
+   gate of the same sense.  The injection also needs the transversal CNOT to be the logical
+   one, and the test has to accept the state every time. *)
+magicGate[a_Association] := qecMemoKey[magicGate[a]] = With[
+    {gate = If[ transversalValidQ[a, "CNOT", 2] && transversalValidQ[a, "S", 1],
+        Lookup[<|"S" -> "T", "Sdg" -> "Tdg"|>, transversalName[transversalLogicalAction[a, "S", 1], 1], None],
+        None]},
+    If[gate =!= None && magicStateAcceptedQ[a, gate], gate, Missing["NoGadget", "T"]]
+]
+
+(* Whether the operator the test measures, U = T X T^dagger on every qubit of the block,
+   leaves the magic state alone.  U = exp(-i Pi/4) S X on a qubit, so on the block
+
+       U |0_L> = exp(-i n Pi/4) i^|x| |1_L>,    U |1_L> = exp(-i n Pi/4) |0_L>,
+
+   with x the support of logical X, provided X on every qubit is a logical X; the powers of
+   i are the same on every term of a codeword because transversal S is logical.  The state
+   |0_L> + exp(i s Pi/4) |1_L>, s = 1 for T and -1 for T^dagger, is then fixed exactly when
+   both phases below are multiples of 2 Pi.  They are counted in units of Pi/4. *)
+magicStateAcceptedQ[a_Association, gate_String] := With[
+    {n = a["Qubits"], s = If[gate === "T", 1, -1], xbar = First[codeLogicalVectors[a]["X"]][[1 ;; a["Qubits"]]],
+     basis = gf2Basis[cssChecks[a, "X"]]},
+    Total[gf2Reduce[basis, BitXor[xbar, 1]]] === 0 &&
+        Divisible[2 Total[xbar] - n - s, 8] && Divisible[s - n, 8]
 ]
 
 
@@ -103,11 +139,13 @@ magicTestHeraldChecks[a_Association] := With[{n = a["Qubits"], k = Length[catChe
 (* The state an instruction list leaves, from |0...0>, as a vector over the 2^nq
    basis states, qubit 1 most significant.  Resets at the start are no-ops;
    measurements are not supported.  It exists to check what the frame cannot. *)
+acceptEitherSpelling[instructionStateVector];
+
 instructionStateVector[instr_List, nq_Integer] := Module[
     {v = UnitVector[2^nq, 1] + 0. I, one, bit, idx0, idx1, apply1},
     bit[q_] := 2^(nq - q);
     apply1[m_, q_] := (
-        idx0 = Select[Range[0, 2^nq - 1], BitAnd[#, bit[q]] === 0 &] + 1;
+        idx0 = Pick[Range[0, 2^nq - 1], BitAnd[Range[0, 2^nq - 1], bit[q]], 0] + 1;
         idx1 = idx0 + bit[q];
         {v[[idx0]], v[[idx1]]} = {m[[1, 1]] v[[idx0]] + m[[1, 2]] v[[idx1]], m[[2, 1]] v[[idx0]] + m[[2, 2]] v[[idx1]]}
     );
@@ -120,9 +158,9 @@ instructionStateVector[instr_List, nq_Integer] := Module[
         Switch[First[g],
             "R", Null,
             "CNOT", With[{c = bit[g[[2]]], t = bit[g[[3]]]},
-                v = v[[Table[If[BitAnd[i, c] =!= 0, BitXor[i, t], i], {i, 0, 2^nq - 1}] + 1]]],
+                v = v[[With[{r = Range[0, 2^nq - 1]}, BitXor[r, t Unitize[BitAnd[r, c]]]] + 1]]],
             "CZ", With[{c = bit[g[[2]]], t = bit[g[[3]]]},
-                v = v Table[If[BitAnd[i, c] =!= 0 && BitAnd[i, t] =!= 0, -1, 1], {i, 0, 2^nq - 1}]],
+                v = v With[{r = Range[0, 2^nq - 1]}, 1 - 2 Unitize[BitAnd[r, c]] Unitize[BitAnd[r, t]]]],
             _, apply1[one[First[g]], g[[2]]]
         ],
         {g, instr}
